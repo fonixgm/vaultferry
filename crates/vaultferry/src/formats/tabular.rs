@@ -10,6 +10,7 @@ use crate::secret::SecretString;
 use crate::totp::Totp;
 
 const MAX_ARCHIVE_ENTRY: u64 = 256 * 1024 * 1024;
+const MAX_ARCHIVE_TOTAL: u64 = 1024 * 1024 * 1024;
 
 pub(crate) struct Row {
     cells: HashMap<String, Zeroizing<String>>,
@@ -29,8 +30,13 @@ impl Row {
         self.get(key).map(|v| v.trim().to_string())
     }
 
+    /// Secrets keep surrounding whitespace, and a whitespace-only value counts.
     pub fn secret(&self, key: &str) -> Option<SecretString> {
-        self.get(key).map(SecretString::from)
+        self.cells
+            .get(key)
+            .map(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+            .map(SecretString::from)
     }
 
     /// Cells past the last header column (some exporters spill into them).
@@ -42,6 +48,36 @@ impl Row {
         self.order
             .iter()
             .filter_map(|k| Some((k.as_str(), self.get(k)?)))
+    }
+}
+
+/// Keeps cells past the header as hidden fields instead of dropping them.
+pub(crate) fn keep_extra(row: &Row, item: &mut Item, report: &mut Report) {
+    let mut kept = 0;
+    for (n, value) in row.extra().enumerate() {
+        if !value.trim().is_empty() {
+            item.fields.push(CustomField::new(
+                format!("Extra column {}", n + 1),
+                value,
+                FieldKind::Hidden,
+            ));
+            kept += 1;
+        }
+    }
+    if kept > 0 {
+        report.changed(
+            item,
+            format!("{kept} cell(s) past the last CSV column kept as hidden fields"),
+        );
+    }
+}
+
+pub(crate) fn report_trashed(count: usize, format: &str, report: &mut Report) {
+    if count > 0 {
+        report.global(
+            crate::report::Severity::Info,
+            format!("skipped {count} item(s) in the {format} trash"),
+        );
     }
 }
 
@@ -147,13 +183,18 @@ pub(crate) fn is_zip(data: &[u8]) -> bool {
 pub(crate) struct Archive<'a> {
     zip: zip::ZipArchive<Cursor<&'a [u8]>>,
     format: &'static str,
+    budget: u64,
 }
 
 impl<'a> Archive<'a> {
     pub fn open(data: &'a [u8], format: &'static str) -> Result<Self> {
         let zip = zip::ZipArchive::new(Cursor::new(data))
             .map_err(|e| Error::invalid(format, e.to_string()))?;
-        Ok(Self { zip, format })
+        Ok(Self {
+            zip,
+            format,
+            budget: MAX_ARCHIVE_TOTAL,
+        })
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -175,12 +216,19 @@ impl<'a> Archive<'a> {
             .map_err(|e| Error::invalid(self.format, format!("{name}: {e}")))?;
         let mut out = Zeroizing::new(Vec::new());
         let size = file.size();
-        if size > MAX_ARCHIVE_ENTRY {
+        if size > MAX_ARCHIVE_ENTRY || size > self.budget {
             return Err(Error::invalid(self.format, format!("{name} is too large")));
         }
-        file.take(MAX_ARCHIVE_ENTRY)
+        file.take(size + 1)
             .read_to_end(&mut out)
             .map_err(|e| Error::invalid(self.format, format!("{name}: {e}")))?;
+        if out.len() as u64 != size {
+            return Err(Error::invalid(
+                self.format,
+                format!("{name}: size does not match the archive directory"),
+            ));
+        }
+        self.budget -= size;
         Ok(out)
     }
 }

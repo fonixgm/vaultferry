@@ -31,6 +31,7 @@ pub fn read(data: &[u8], report: &mut Report) -> Result<Vault> {
             kind => {
                 let mut item = read_row(&row, kind, report);
                 item.folder = folder;
+                tabular::keep_extra(&row, &mut item, report);
                 vault.items.push(item);
             }
         }

@@ -66,7 +66,7 @@ fn read_table(name: &str, data: &[u8], vault: &mut Vault, report: &mut Report) -
         Table::Other
     };
     for row in tabular::parse(data, FORMAT)? {
-        let item = match table {
+        let mut item = match table {
             Table::Credentials => credential(&row, report),
             Table::Notes => {
                 let mut item = tabular::new_item(row.string("title"));
@@ -79,6 +79,7 @@ fn read_table(name: &str, data: &[u8], vault: &mut Vault, report: &mut Report) -
             }
             _ => generic(file, &row, report),
         };
+        tabular::keep_extra(&row, &mut item, report);
         vault.items.push(item);
     }
     Ok(())
@@ -120,8 +121,28 @@ fn card(row: &Row) -> Item {
         exp_year: row.string("expiration_year"),
         ..Card::default()
     });
-    tabular::add_field(&mut item, "Bank", row.get("issuing_bank"), FieldKind::Text);
     item.notes = row.secret("note");
+    const MAPPED: &[&str] = &[
+        "type",
+        "name",
+        "account_name",
+        "account_holder",
+        "cc_number",
+        "code",
+        "expiration_month",
+        "expiration_year",
+        "note",
+    ];
+    for (column, value) in row.columns() {
+        if MAPPED.contains(&column) {
+            continue;
+        }
+        let name = match column {
+            "issuing_bank" => "Bank".to_string(),
+            other => other.replace('_', " "),
+        };
+        tabular::add_field(&mut item, &name, Some(value), FieldKind::Text);
+    }
     item
 }
 

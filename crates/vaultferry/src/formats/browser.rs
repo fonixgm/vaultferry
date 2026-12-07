@@ -45,11 +45,13 @@ pub fn read(data: &[u8], browser: Browser, report: &mut Report) -> Result<Vault>
     let rows = tabular::parse(data, browser.format())?;
     let mut vault = Vault::default();
     for row in rows {
-        vault.items.push(match browser {
+        let mut item = match browser {
             Browser::Chrome => chrome(&row),
             Browser::Firefox => firefox(&row),
             Browser::Apple => apple(&row, report),
-        });
+        };
+        tabular::keep_extra(&row, &mut item, report);
+        vault.items.push(item);
     }
     Ok(vault)
 }
@@ -166,5 +168,22 @@ mod tests {
             h(b"\xef\xbb\xbfTitle,URL,Username,Password,Notes,OTPAuth\n"),
             Some(Browser::Apple)
         );
+    }
+
+    #[test]
+    fn keeps_whitespace_passwords_and_extra_cells() {
+        let mut report = Report::new();
+        let vault = read(
+            b"name,url,username,password
+A,https://a.test,jane,\"  \",spill
+",
+            Browser::Chrome,
+            &mut report,
+        )
+        .unwrap();
+        let item = &vault.items[0];
+        assert_eq!(item.password.as_ref().unwrap().expose(), "  ");
+        assert_eq!(item.fields[0].value.expose(), "spill");
+        assert_eq!(report.findings.len(), 1);
     }
 }

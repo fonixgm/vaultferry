@@ -19,7 +19,9 @@ pub fn detect(header: &str) -> bool {
 pub fn read(data: &[u8], report: &mut Report) -> Result<Vault> {
     let mut vault = Vault::default();
     for row in tabular::parse(data, FORMAT)? {
-        vault.items.push(read_row(&row, report));
+        let mut item = read_row(&row, report);
+        tabular::keep_extra(&row, &mut item, report);
+        vault.items.push(item);
     }
     Ok(vault)
 }
