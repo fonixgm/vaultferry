@@ -549,8 +549,14 @@ fn cxf_keeps_a_login_with_only_urls_and_notes() {
         ..Item::default()
     };
     item.urls.push(Url::new("https://example.test"));
+    let note = Item {
+        title: "note".into(),
+        kind: ItemKind::Note,
+        notes: Some(SecretString::new("n")),
+        ..Item::default()
+    };
     let vault = Vault {
-        items: vec![item],
+        items: vec![item, note],
         ..Vault::default()
     };
     let mut report = Report::new();
@@ -558,4 +564,5 @@ fn cxf_keeps_a_login_with_only_urls_and_notes() {
     let back = read(Format::Cxf, &bytes, &read_opts(), &mut report).unwrap();
     assert_eq!(back.items[0].kind, ItemKind::Login);
     assert_eq!(back.items[0].urls.len(), 1);
+    assert_eq!(back.items[1].kind, ItemKind::Note);
 }
