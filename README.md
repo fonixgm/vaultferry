@@ -25,23 +25,35 @@ Repeat password:
 | KeePass 2 `.kdbx` | yes | yes (KDBX 4) | TOTP as native `TimeOtp-*` fields |
 | Bitwarden / Vaultwarden JSON | yes | yes | plain and password-protected exports |
 | FIDO Credential Exchange Format 1.0 (JSON) | yes | yes | the new industry standard for passkey export |
+| CXF with attachments (`cxf-zip`) | yes | yes | `index.json` + `documents/`, the CXP archive layout without encryption |
+| 1Password `.1pux` | yes | no | attachments included; 1Password does not export passkey keys |
+| Proton Pass (unencrypted `.zip` / `data.json`) | yes | no | passkeys and attachments are not in the export |
+| Dashlane CSV (`.zip` / `credentials.csv`) | yes | no | |
+| Enpass JSON | yes | no | attachments included |
+| Keeper JSON | yes | no | attachments are not in the export |
+| LastPass CSV | yes | no | typed secure notes (cards) are parsed |
+| NordPass CSV | yes | no | |
+| RoboForm CSV | yes | no | |
+| Chrome / Edge / Brave, Firefox, Apple Passwords CSV | yes | no | |
 
-Any reader can feed any writer.
+Any reader can feed any writer. The import-only readers follow the vendors'
+documented export layouts; please open an issue with an anonymised sample if
+an export from your version is not read correctly.
 
 ### What is preserved
 
-| | KeePassXC | KeePass 2 | Bitwarden JSON | CXF |
+| | KeePassXC | KeePass 2 | Bitwarden JSON | CXF / `cxf-zip` |
 |---|---|---|---|---|
 | Passkeys | yes | yes ¹ | yes, ECDSA P-256 only ² | yes |
 | TOTP (incl. SHA-256/512, 8 digits, custom period) | yes | yes | yes | yes |
 | Steam Guard codes | yes | as `otp` URI ³ | yes | yes |
-| Attachments | yes | yes | no ⁴ | no ⁵ |
+| Attachments | yes | yes | no ⁴ | `cxf-zip` only ⁵ |
 | Folders / groups (nested) | yes | yes | yes | yes (collections) |
 | Custom fields (text / hidden) | yes | yes | yes | yes |
 | Cards, identities, SSH keys | as fields ⁶ | as fields ⁶ | yes | yes |
 | Tags | yes | yes | no | yes |
 | Favourites | round trip ⁶ | round trip ⁶ | yes | yes |
-| Password history | yes | yes | yes | no |
+| Password history | yes | yes | yes | yes, without dates |
 | Creation / modification time | yes | yes | yes | yes |
 
 1. KeePass 2 has no built-in passkey support. Passkeys are written in
@@ -53,8 +65,9 @@ Any reader can feed any writer.
    with `encoder=steam` for plugins and KeePassXC.
 4. Bitwarden JSON exports never contain attachments. Use
    `--attachments-dir DIR` to save them next to the export and re-upload them.
-5. CXF attachments live outside the JSON document (CXP archive), which is not
-   supported yet.
+5. CXF keeps files outside the JSON document. Plain `cxf` reports them as
+   lost; `cxf-zip` stores them next to the document and checks their SHA-256
+   hash on import.
 6. KeePass has no item types or favourites. Card, identity and SSH data is
    written as named entry fields, and the type and favourite flag are kept in
    the entry's custom data so converting back restores them.
@@ -82,6 +95,9 @@ The input format is detected from the file when `--from` is omitted.
 | `--report PATH` | save the loss report as JSON |
 | `--force` | overwrite an existing output file |
 
+The exit status is 0 when nothing was lost, 2 when the conversion finished but
+the report lists lost data, and 1 on errors.
+
 Passwords are prompted on the terminal. For scripts, set `VAULTFERRY_PASSWORD`
 (input) and `VAULTFERRY_OUTPUT_PASSWORD` (output), or use `--password-stdin`.
 
@@ -96,6 +112,9 @@ vaultferry convert --to keepass2 bitwarden_export.json vault.kdbx
 
 # Anything -> CXF, for managers that import the FIDO standard
 vaultferry convert --to cxf vault.kdbx export.cxf.json
+
+# 1Password -> KeePassXC
+vaultferry convert --to keepassxc 1PasswordExport.1pux vault.kdbx
 ```
 
 ## Security
@@ -110,7 +129,7 @@ vaultferry convert --to cxf vault.kdbx export.cxf.json
 - **Strong defaults.** KDBX output uses Argon2id (64 MiB, 10 iterations,
   4 lanes). Encrypted Bitwarden output uses PBKDF2-SHA256 with 600 000
   iterations, Bitwarden's own default.
-- Unencrypted outputs (Bitwarden plain JSON, CXF) print a warning. Import them
+- Unencrypted outputs (Bitwarden plain JSON, CXF, `cxf-zip`) print a warning. Import them
   and delete them right away.
 
 ## Limitations
@@ -125,8 +144,9 @@ vaultferry convert --to cxf vault.kdbx export.cxf.json
 
 ## Roadmap
 
-Readers for 1Password (`.1pux`), Proton Pass, LastPass, Dashlane, Enpass,
-Keeper, NordPass, RoboForm and the browser / Apple Passwords CSV exports.
+- Writers for more managers (Proton Pass, 1Password CSV).
+- Encrypted CXP archives (HPKE / JWE).
+- Passkey import from Proton Pass once its export encoding is documented.
 
 ## Format references
 
