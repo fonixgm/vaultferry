@@ -6,7 +6,7 @@
 
 use super::tabular::{self, Row};
 use crate::error::Result;
-use crate::model::{Card, FieldKind, Item, ItemKind, Vault};
+use crate::model::{Card, FieldKind, Identity, Item, ItemKind, Vault};
 use crate::report::Report;
 use crate::secret::SecretString;
 
@@ -101,6 +101,38 @@ fn read_note(item: &mut Item, extra: &str, report: &mut Report) {
         item.kind = ItemKind::Card;
         item.card = Some(card);
         pairs = leftovers;
+    } else if note_type == "Address" {
+        let mut identity = Identity::default();
+        let mut leftovers = Vec::new();
+        for (key, value) in pairs {
+            if value.is_empty() {
+                continue;
+            }
+            let slot = match key.as_str() {
+                "Title" => &mut identity.title,
+                "First Name" => &mut identity.first_name,
+                "Middle Name" => &mut identity.middle_name,
+                "Last Name" => &mut identity.last_name,
+                "Company" => &mut identity.company,
+                "Address 1" => &mut identity.address1,
+                "Address 2" => &mut identity.address2,
+                "Address 3" => &mut identity.address3,
+                "City / Town" => &mut identity.city,
+                "State" => &mut identity.state,
+                "Zip / Postal Code" => &mut identity.postal_code,
+                "Country" => &mut identity.country,
+                "Email Address" => &mut identity.email,
+                "Username" => &mut identity.username,
+                _ => {
+                    leftovers.push((key, value));
+                    continue;
+                }
+            };
+            *slot = Some(value);
+        }
+        item.kind = ItemKind::Identity;
+        item.identity = Some(identity);
+        pairs = leftovers;
     } else {
         report.changed(
             item,
@@ -154,7 +186,8 @@ mod tests {
     const SAMPLE: &str = "url,username,password,totp,extra,name,grouping,fav\n\
 https://example.com,jane,pw,JBSWY3DPEHPK3PXP,some notes,Example,Work\\Web,1\n\
 http://sn,,,,\"NoteType:Credit Card\nLanguage:en-US\nName on Card:Jane Doe\nType:Visa\nNumber:4111111111111111\nSecurity Code:123\nStart Date:,\nExpiration Date:March,2030\nNotes:line one\nline two\",My card,,0\n\
-http://sn,,,,plain secret note,Note,,0\n";
+http://sn,,,,plain secret note,Note,,0\n\
+http://sn,,,,\"NoteType:Address\nFirst Name:Jane\nCity / Town:Madrid\nNotes:\",Home,,0\n";
 
     #[test]
     fn reads_logins_cards_and_notes() {
@@ -179,5 +212,9 @@ http://sn,,,,plain secret note,Note,,0\n";
             vault.items[2].notes.as_ref().unwrap().expose(),
             "plain secret note"
         );
+        let home = vault.items[3].identity.as_ref().unwrap();
+        assert_eq!(home.first_name.as_deref(), Some("Jane"));
+        assert_eq!(home.city.as_deref(), Some("Madrid"));
+        assert!(report.findings.is_empty());
     }
 }
