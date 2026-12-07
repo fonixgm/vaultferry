@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -71,7 +72,11 @@ impl Passwords {
     }
 
     fn output(&self) -> Result<SecretString> {
-        self.get(OUTPUT_PASSWORD_ENV, "New password for the output: ", true)
+        let password = self.get(OUTPUT_PASSWORD_ENV, "New password for the output: ", true)?;
+        if password.is_empty() {
+            bail!("refusing to protect the output with an empty password");
+        }
+        Ok(password)
     }
 
     fn get(&self, env: &str, prompt: &str, confirm: bool) -> Result<SecretString> {
@@ -127,8 +132,11 @@ fn open_input(
     if format.needs_password_to_read() && options.keyfile.is_none() {
         options.password = Some(passwords.input()?);
     }
+    if options.keyfile.is_some() && std::env::var_os(INPUT_PASSWORD_ENV).is_some() {
+        options.password = Some(passwords.input()?);
+    }
     match read(format, data, &options, report) {
-        Err(Error::PasswordRequired) if options.password.is_none() => {
+        Err(Error::PasswordRequired | Error::WrongCredentials) if options.password.is_none() => {
             options.password = Some(passwords.input()?);
             Ok(read(format, data, &options, report)?)
         }
@@ -168,7 +176,7 @@ fn create_private(path: &Path, force: bool) -> Result<fs::File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options.open(path).with_context(|| {
+    let file = options.open(path).with_context(|| {
         if path.exists() && !force {
             format!(
                 "{} already exists (use --force to overwrite)",
@@ -177,7 +185,15 @@ fn create_private(path: &Path, force: bool) -> Result<fs::File> {
         } else {
             format!("cannot create {}", path.display())
         }
-    })
+    })?;
+    // `mode` only applies to new files; an overwritten file keeps its old
+    // permissions otherwise.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
 }
 
 fn save_attachments(vault: &Vault, dir: &Path) -> Result<usize> {
@@ -194,8 +210,16 @@ fn save_attachments(vault: &Vault, dir: &Path) -> Result<usize> {
             .collect();
         let item_dir = dir.join(sanitize(&format!("{} {}", item.label(), id_suffix)));
         fs::create_dir_all(&item_dir)?;
+        let mut used = HashSet::new();
         for attachment in &item.attachments {
-            let mut file = create_private(&item_dir.join(sanitize(&attachment.name)), false)?;
+            let base = sanitize(&attachment.name);
+            let mut name = base.clone();
+            let mut n = 2;
+            while !used.insert(name.to_lowercase()) {
+                name = format!("{base} ({n})");
+                n += 1;
+            }
+            let mut file = create_private(&item_dir.join(name), false)?;
             file.write_all(attachment.data.expose())?;
             count += 1;
         }
@@ -220,11 +244,16 @@ fn convert(
     if encrypt && to != Format::Bitwarden {
         bail!("--encrypt only applies to Bitwarden output; KeePass output is always encrypted");
     }
-    if !force && output.exists() {
-        bail!(
-            "{} already exists (use --force to overwrite)",
-            output.display()
-        );
+    for path in std::iter::once(output).chain(report_path) {
+        if !force && path.exists() {
+            bail!(
+                "{} already exists (use --force to overwrite)",
+                path.display()
+            );
+        }
+    }
+    if report_path.is_some_and(|r| r == output || r == input) {
+        bail!("the report path must differ from the input and output files");
     }
     let data = read_secret_file(input)?;
     let from = resolve_format(from, &data)?;
@@ -256,7 +285,7 @@ fn convert(
         eprintln!("saved {saved} attachment(s) under {}", dir.display());
     }
     if let Some(path) = report_path {
-        fs::write(path, serde_json::to_vec_pretty(&report)?)?;
+        create_private(path, force)?.write_all(&serde_json::to_vec_pretty(&report)?)?;
     }
     if matches!(to, Format::Cxf) || (to == Format::Bitwarden && !encrypt) {
         eprintln!(
