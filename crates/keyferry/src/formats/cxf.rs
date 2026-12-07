@@ -9,9 +9,9 @@ use cxf::{
     Account, AddressCredential, B64Url, BasicAuthCredential, Collection, Credential,
     CredentialScope, CreditCardCredential, CustomFieldsCredential, DriversLicenseCredential,
     EditableField, EditableFieldBoolean, EditableFieldConcealedString, EditableFieldString,
-    EditableFieldValue, EditableFieldYearMonth, Header, Item as CxfItem, LinkedItem,
-    NoteCredential, OTPHashAlgorithm, PasskeyCredential, PassportCredential, PersonNameCredential,
-    TotpCredential, Version, B32,
+    EditableFieldValue, EditableFieldYearMonth, GeneratedPasswordCredential, Header,
+    Item as CxfItem, LinkedItem, NoteCredential, OTPHashAlgorithm, PasskeyCredential,
+    PassportCredential, PersonNameCredential, TotpCredential, Version, B32,
 };
 use zeroize::Zeroizing;
 
@@ -153,6 +153,12 @@ fn read_item(src: &CxfItem, report: &mut Report) -> Item {
             }),
             Credential::Totp(c) => read_totp(c, &mut item, report),
             Credential::Note(c) => notes.push(String::from(c.content.value.clone())),
+            Credential::CreditCard(_) if item.card.is_some() => {
+                report.lost(
+                    &item,
+                    "item holds more than one card; only the first was kept",
+                );
+            }
             Credential::CreditCard(c) => {
                 item.kind = ItemKind::Card;
                 let expiry = c
@@ -196,6 +202,12 @@ fn read_item(src: &CxfItem, report: &mut Report) -> Item {
             }
             Credential::DriversLicense(c) => {
                 identity(&mut item).license_number = secret(&c.license_number);
+            }
+            Credential::SshKey(_) if item.ssh_key.is_some() => {
+                report.lost(
+                    &item,
+                    "item holds more than one SSH key; only the first was kept",
+                );
             }
             Credential::SshKey(c) => {
                 item.kind = ItemKind::SshKey;
@@ -592,13 +604,17 @@ fn write_item(item: &Item, id: B64Url, report: &mut Report) -> CxfItem {
             ),
         );
     }
-    if !item.password_history.is_empty() {
-        report.lost(
+    for old in &item.password_history {
+        credentials.push(Credential::GeneratedPassword(Box::new(
+            GeneratedPasswordCredential {
+                password: old.password.expose().to_string(),
+            },
+        )));
+    }
+    if item.password_history.iter().any(|h| h.last_used.is_some()) {
+        report.info(
             item,
-            format!(
-                "{} old password(s) dropped (CXF has no password history)",
-                item.password_history.len()
-            ),
+            "old passwords stored as generated-password credentials, without their dates",
         );
     }
     if item.urls.iter().any(|u| u.match_rule.is_some()) {
@@ -625,8 +641,11 @@ fn write_item(item: &Item, id: B64Url, report: &mut Report) -> CxfItem {
 
 fn year_month(card: &Card, item: &Item, report: &mut Report) -> Option<EditableFieldYearMonth> {
     let (month, year) = (card.exp_month.as_deref()?, card.exp_year.as_deref()?);
-    let month: u32 = month.trim().parse().ok()?;
-    let mut year: i32 = year.trim().parse().ok()?;
+    let (Ok(month), Ok(mut year)) = (month.trim().parse::<u32>(), year.trim().parse::<i32>())
+    else {
+        report.lost(item, "card expiry date is not a valid month/year");
+        return None;
+    };
     if year < 100 {
         year += 2000;
     }
