@@ -565,6 +565,7 @@ fn read_fido2(cred: &BwFido2) -> Option<Passkey> {
         counter: cred.counter.trim().parse().unwrap_or(0),
         discoverable: cred.discoverable.trim() != "false",
         created: parse_date(cred.creation_date.as_ref()),
+        fido2_extensions: None,
     })
 }
 
@@ -605,9 +606,21 @@ pub fn write(
     let mut folder_ids: HashMap<FolderPath, String> = HashMap::new();
     for path in vault.all_folders() {
         let id = uuid::Uuid::new_v4().to_string();
+        // Bitwarden nests folders by '/', so a slash inside one name would
+        // create a level that never existed.
+        let segments: Vec<String> = path.iter().map(|s| s.replace('/', "\u{2215}")).collect();
+        if segments != path {
+            report.global(
+                Severity::Changed,
+                format!(
+                    "folder '{}' contains '/', which Bitwarden reads as nesting; replaced with '\u{2215}'",
+                    path.join(" > ")
+                ),
+            );
+        }
         export.folders.push(BwFolder {
             id: Some(id.clone()),
-            name: path.join("/"),
+            name: segments.join("/"),
         });
         folder_ids.insert(path, id);
     }
@@ -717,6 +730,9 @@ fn write_item(
                 ok
             })
             .collect();
+        for passkey in &usable {
+            passkey.report_dropped_extensions(item, report, "Bitwarden");
+        }
         if let Some((first, rest)) = usable.split_first() {
             login.fido2_credentials = Some(vec![write_fido2(first, item, now)]);
             for (i, extra) in rest.iter().enumerate() {

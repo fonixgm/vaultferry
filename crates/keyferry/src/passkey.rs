@@ -23,9 +23,28 @@ pub struct Passkey {
     pub counter: u32,
     pub discoverable: bool,
     pub created: Option<DateTime<Utc>>,
+    /// CXF `fido2Extensions` object (hmac-secret, credBlob, largeBlob) as JSON.
+    pub fido2_extensions: Option<SecretString>,
 }
 
 impl Passkey {
+    pub fn report_dropped_extensions(
+        &self,
+        item: &crate::model::Item,
+        report: &mut crate::Report,
+        target: &str,
+    ) {
+        if self.fido2_extensions.is_some() {
+            report.lost(
+                item,
+                format!(
+                    "FIDO2 extension data (hmac-secret / credBlob / largeBlob) of the passkey for '{}' has no place in {target}",
+                    self.rp_id
+                ),
+            );
+        }
+    }
+
     pub fn algorithm(&self) -> KeyAlgorithm {
         KeyAlgorithm::detect(self.private_key.expose())
     }

@@ -13,6 +13,7 @@ use cxf::{
     Item as CxfItem, LinkedItem, NoteCredential, OTPHashAlgorithm, PasskeyCredential,
     PassportCredential, PersonNameCredential, TotpCredential, Version, B32,
 };
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
@@ -150,6 +151,11 @@ fn read_item(src: &CxfItem, report: &mut Report) -> Item {
                 counter: 0,
                 discoverable: true,
                 created: item.created,
+                fido2_extensions: c
+                    .fido2_extensions
+                    .as_ref()
+                    .and_then(|e| serde_json::to_string(e).ok())
+                    .map(SecretString::from),
             }),
             Credential::Totp(c) => read_totp(c, &mut item, report),
             Credential::Note(c) => notes.push(String::from(c.content.value.clone())),
@@ -448,10 +454,13 @@ fn build_collection(
         .filter(|p| p.len() == path.len() + 1 && p.starts_with(path))
         .map(|p| build_collection(p, folders, members))
         .collect();
-    let mut id = path.join("/").into_bytes();
-    id.truncate(64);
+    let mut hasher = Sha256::new();
+    for segment in path {
+        hasher.update(segment.as_bytes());
+        hasher.update([0]);
+    }
     Collection {
-        id: B64Url::from(id),
+        id: B64Url::from(hasher.finalize().to_vec()),
         creation_at: None,
         modified_at: None,
         title: path.last().cloned().unwrap_or_default(),
@@ -515,7 +524,10 @@ fn write_item(item: &Item, id: B64Url, report: &mut Report) -> CxfItem {
             user_display_name: passkey.user_display_name.clone().unwrap_or_default(),
             user_handle: B64Url::from(passkey.user_handle.clone().unwrap_or_default()),
             key: B64Url::from(passkey.private_key.expose()),
-            fido2_extensions: None,
+            fido2_extensions: passkey
+                .fido2_extensions
+                .as_ref()
+                .and_then(|json| serde_json::from_str(json.expose()).ok()),
         })));
     }
     for totp in &item.totp {

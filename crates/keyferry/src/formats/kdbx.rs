@@ -418,6 +418,7 @@ fn read_passkey(
         counter: 0,
         discoverable: true,
         created: item.created,
+        fido2_extensions: None,
     });
     for key in e.fields.keys() {
         if key.starts_with(kpex::PREFIX) || key.starts_with(kpex::STRONGBOX_PREFIX) {
@@ -897,6 +898,7 @@ fn write_passkey(
             "KeePassXC does not store passkey signature counters; the counter restarts at 0",
         );
     }
+    passkey.report_dropped_extensions(item, report, "KeePass");
     if !passkey.discoverable {
         report.changed(
             item,

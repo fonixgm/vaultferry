@@ -34,6 +34,7 @@ fn passkey(seed: u8) -> Passkey {
         counter: 0,
         discoverable: true,
         created: None,
+        fido2_extensions: None,
     }
 }
 
