@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/keyferry", "crates/keyferry-cli"]
+members = ["crates/vaultferry", "crates/vaultferry-cli"]
 
 [workspace.package]
 version = "0.1.0"

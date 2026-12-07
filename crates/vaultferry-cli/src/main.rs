@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
-use keyferry::{
+use vaultferry::{
     detect, read, write, Error, Format, ReadOptions, Report, SecretBytes, SecretString, Vault,
     WriteOptions,
 };
@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 
 #[derive(Parser)]
 #[command(
-    name = "keyferry",
+    name = "vaultferry",
     version,
     about = "Convert password manager exports offline without losing passkeys, TOTP or attachments"
 )]
@@ -59,8 +59,8 @@ enum Command {
     Formats,
 }
 
-const INPUT_PASSWORD_ENV: &str = "KEYFERRY_PASSWORD";
-const OUTPUT_PASSWORD_ENV: &str = "KEYFERRY_OUTPUT_PASSWORD";
+const INPUT_PASSWORD_ENV: &str = "VAULTFERRY_PASSWORD";
+const OUTPUT_PASSWORD_ENV: &str = "VAULTFERRY_OUTPUT_PASSWORD";
 
 struct Passwords {
     from_stdin: bool,
@@ -312,7 +312,7 @@ fn inspect(
     let format = resolve_format(from, &data)?;
     let mut report = Report::new();
     let vault = open_input(format, &data, keyfile, passwords, &mut report)?;
-    let count = |f: &dyn Fn(&keyferry::Item) -> usize| vault.items.iter().map(f).sum::<usize>();
+    let count = |f: &dyn Fn(&vaultferry::Item) -> usize| vault.items.iter().map(f).sum::<usize>();
     println!("format         {format}");
     println!("items          {}", vault.items.len());
     println!("folders        {}", vault.all_folders().len());

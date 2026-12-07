@@ -27,7 +27,7 @@ use crate::secret::{SecretBytes, SecretString};
 use crate::totp::{OtpAlgorithm, OtpKind, Totp};
 
 const FORMAT: &str = "CXF";
-const EXPORTER: &str = "keyferry";
+const EXPORTER: &str = "vaultferry";
 
 pub fn read(data: &[u8], report: &mut Report) -> Result<Vault> {
     let header: Header =

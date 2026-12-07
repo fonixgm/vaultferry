@@ -1,5 +1,5 @@
 [package]
-name = "keyferry"
+name = "vaultferry"
 description = "Lossless, offline conversion between password manager formats (KeePass/KeePassXC, Bitwarden, FIDO CXF), including passkeys, TOTP and attachments"
 version.workspace = true
 edition.workspace = true

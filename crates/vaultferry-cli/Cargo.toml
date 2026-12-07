@@ -1,5 +1,5 @@
 [package]
-name = "keyferry-cli"
+name = "vaultferry-cli"
 description = "Command line tool to convert password manager exports without losing passkeys, TOTP or attachments"
 version.workspace = true
 edition.workspace = true
@@ -11,11 +11,11 @@ keywords.workspace = true
 categories.workspace = true
 
 [[bin]]
-name = "keyferry"
+name = "vaultferry"
 path = "src/main.rs"
 
 [dependencies]
-keyferry = { path = "../keyferry", version = "0.1.0" }
+vaultferry = { path = "../vaultferry", version = "0.1.0" }
 clap = { version = "4.5", features = ["derive", "env"] }
 rpassword = "7"
 serde_json = "1"

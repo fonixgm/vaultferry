@@ -12,11 +12,11 @@ throw-away vault that reproduces the problem.
 
 - Base the mapping on the manager's documentation or its source code, and
   link it in the pull request.
-- Readers fill the model in `crates/keyferry/src/model.rs`. Writers must
+- Readers fill the model in `crates/vaultferry/src/model.rs`. Writers must
   record in the `Report` everything they cannot store; nothing may be dropped
   silently.
 - Never put secret values in errors or report messages.
-- Add a round-trip test with synthetic data in `crates/keyferry/tests/`.
+- Add a round-trip test with synthetic data in `crates/vaultferry/tests/`.
 
 ## Checks
 

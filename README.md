@@ -1,15 +1,15 @@
-# keyferry
+# vaultferry
 
 Move your passwords between password managers **without losing passkeys, TOTP
 codes or attachments**, entirely offline.
 
 Most migrations today go through CSV, which silently drops everything that is
-not a username or a password. keyferry reads the native export of each manager
+not a username or a password. vaultferry reads the native export of each manager
 into a neutral model, writes the format the destination can import, and tells
 you exactly what (if anything) could not be carried over.
 
 ```
-$ keyferry convert --to keepassxc bitwarden_export.json vault.kdbx
+$ vaultferry convert --to keepassxc bitwarden_export.json vault.kdbx
 New password for the output:
 Repeat password:
 1 item(s) read, 1 written; 0 lost, 0 changed, 2 info
@@ -66,9 +66,9 @@ each case.
 ## Usage
 
 ```
-keyferry convert [--from FORMAT] --to FORMAT INPUT OUTPUT [options]
-keyferry inspect [--from FORMAT] INPUT
-keyferry formats
+vaultferry convert [--from FORMAT] --to FORMAT INPUT OUTPUT [options]
+vaultferry inspect [--from FORMAT] INPUT
+vaultferry formats
 ```
 
 The input format is detected from the file when `--from` is omitted.
@@ -82,25 +82,25 @@ The input format is detected from the file when `--from` is omitted.
 | `--report PATH` | save the loss report as JSON |
 | `--force` | overwrite an existing output file |
 
-Passwords are prompted on the terminal. For scripts, set `KEYFERRY_PASSWORD`
-(input) and `KEYFERRY_OUTPUT_PASSWORD` (output), or use `--password-stdin`.
+Passwords are prompted on the terminal. For scripts, set `VAULTFERRY_PASSWORD`
+(input) and `VAULTFERRY_OUTPUT_PASSWORD` (output), or use `--password-stdin`.
 
 Examples:
 
 ```sh
 # KeePassXC -> Bitwarden, password-protected export
-keyferry convert --to bitwarden --encrypt vault.kdbx bitwarden.json
+vaultferry convert --to bitwarden --encrypt vault.kdbx bitwarden.json
 
 # Bitwarden -> KeePass 2
-keyferry convert --to keepass2 bitwarden_export.json vault.kdbx
+vaultferry convert --to keepass2 bitwarden_export.json vault.kdbx
 
 # Anything -> CXF, for managers that import the FIDO standard
-keyferry convert --to cxf vault.kdbx export.cxf.json
+vaultferry convert --to cxf vault.kdbx export.cxf.json
 ```
 
 ## Security
 
-- **No network access.** keyferry has no networking code or dependencies.
+- **No network access.** vaultferry has no networking code or dependencies.
 - **No temporary files.** Data goes from the input file to memory to the
   output file. Output files are created with owner-only permissions on Unix
   and existing files are never overwritten without `--force`.

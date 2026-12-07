@@ -66,8 +66,8 @@ mod otp {
 
 const EXTRA_URL_PREFIX: &str = "KP2A_URL";
 
-const MARKER_KIND: &str = "keyferry:kind";
-const MARKER_FAVORITE: &str = "keyferry:favorite";
+const MARKER_KIND: &str = "vaultferry:kind";
+const MARKER_FAVORITE: &str = "vaultferry:favorite";
 
 const CARD_FIELDS: [&str; 7] = [
     "Cardholder Name",

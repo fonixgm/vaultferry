@@ -1,11 +1,11 @@
 use chrono::{TimeZone, Utc};
-use keyferry::model::{
+use vaultferry::model::{
     Attachment, Card, CustomField, FieldKind, Identity, Item, ItemKind, PasswordHistoryEntry,
     SshKey, Url,
 };
-use keyferry::passkey::Passkey;
-use keyferry::totp::{OtpAlgorithm, OtpKind, Totp};
-use keyferry::{
+use vaultferry::passkey::Passkey;
+use vaultferry::totp::{OtpAlgorithm, OtpKind, Totp};
+use vaultferry::{
     read, write, Error, Format, KdfStrength, ReadOptions, Report, SecretBytes, SecretString,
     Severity, Vault, WriteOptions,
 };
