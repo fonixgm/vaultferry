@@ -123,6 +123,19 @@ byte, and the report lists each one so nothing is left implicit. In CXF they
 become file credentials inside `cxf-zip`. Bitwarden cannot import files from
 an export, so for Bitwarden output use `--attachments-dir` and re-upload them.
 
+## Installation
+
+Download the archive for your system from the
+[Releases page](https://github.com/fonixgm/vaultferry/releases), unpack it and
+run `vaultferry --help`. Binaries are published for Windows, Linux (x64 and
+ARM64) and macOS (Apple Silicon and Intel).
+
+With a Rust toolchain you can also build it yourself:
+
+```sh
+cargo install --git https://github.com/fonixgm/vaultferry vaultferry-cli
+```
+
 ## Usage
 
 ```
