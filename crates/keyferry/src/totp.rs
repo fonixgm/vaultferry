@@ -74,6 +74,8 @@ pub enum TotpError {
     BadSecret,
     #[error("counter-based HOTP codes are not supported")]
     Hotp,
+    #[error("unsupported TOTP algorithm")]
+    Algorithm,
 }
 
 const LABEL_SET: &AsciiSet = &CONTROLS
@@ -164,7 +166,7 @@ impl Totp {
                 "secret" => secret = b32_decode_lenient(&val),
                 "issuer" if !val.is_empty() => issuer = Some(val.into_owned()),
                 "algorithm" => {
-                    totp.algorithm = OtpAlgorithm::parse(&val).unwrap_or_default();
+                    totp.algorithm = OtpAlgorithm::parse(&val).ok_or(TotpError::Algorithm)?;
                 }
                 "digits" => {
                     if let Ok(d) = val.parse() {
@@ -204,7 +206,9 @@ impl Totp {
                 "key" => secret = b32_decode_lenient(&val),
                 "size" => totp.digits = val.parse().unwrap_or(6),
                 "step" => totp.period = val.parse().ok().filter(|p| *p > 0).unwrap_or(30),
-                "otphashmode" => totp.algorithm = OtpAlgorithm::parse(&val).unwrap_or_default(),
+                "otphashmode" => {
+                    totp.algorithm = OtpAlgorithm::parse(&val).ok_or(TotpError::Algorithm)?;
+                }
                 _ => {}
             }
         }
@@ -237,8 +241,11 @@ impl Totp {
         {
             totp.period = p;
         }
-        if let Some(a) = get("TimeOtp-Algorithm").and_then(OtpAlgorithm::parse) {
-            totp.algorithm = a;
+        if let Some(a) = get("TimeOtp-Algorithm").filter(|a| !a.trim().is_empty()) {
+            match OtpAlgorithm::parse(a) {
+                Some(a) => totp.algorithm = a,
+                None => return Some(Err(TotpError::Algorithm)),
+            }
         }
         Some(Ok(totp))
     }
@@ -264,8 +271,8 @@ impl Totp {
                 }
                 None => {}
             }
-            if let Some(a) = parts.next().and_then(OtpAlgorithm::parse) {
-                totp.algorithm = a;
+            if let Some(a) = parts.next().filter(|a| !a.is_empty()) {
+                totp.algorithm = OtpAlgorithm::parse(a).ok_or(TotpError::Algorithm)?;
             }
         }
         Ok(totp)
@@ -366,6 +373,14 @@ mod tests {
         assert_eq!(s.to_bitwarden(), format!("steam://{SECRET}"));
         let from_kpxc = Totp::parse(&s.to_otpauth()).unwrap();
         assert_eq!(from_kpxc.kind, OtpKind::Steam);
+    }
+
+    #[test]
+    fn rejects_unknown_algorithm_instead_of_guessing() {
+        assert_eq!(
+            Totp::parse(&format!("otpauth://totp/x?secret={SECRET}&algorithm=MD5")),
+            Err(TotpError::Algorithm)
+        );
     }
 
     #[test]
