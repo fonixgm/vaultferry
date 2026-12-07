@@ -1,6 +1,16 @@
 pub mod bitwarden;
+pub mod browser;
 pub mod cxf;
+pub mod dashlane;
+pub mod enpass;
 pub mod kdbx;
+pub mod keeper;
+pub mod lastpass;
+pub mod nordpass;
+pub mod onepassword;
+pub mod protonpass;
+pub mod roboform;
+mod tabular;
 
 use std::fmt;
 use std::str::FromStr;
@@ -18,14 +28,36 @@ pub enum Format {
     KeePass2,
     Bitwarden,
     Cxf,
+    OnePassword,
+    ProtonPass,
+    Dashlane,
+    Enpass,
+    Keeper,
+    LastPass,
+    NordPass,
+    RoboForm,
+    Chrome,
+    Firefox,
+    Apple,
 }
 
 impl Format {
-    pub const ALL: [Format; 4] = [
+    pub const ALL: [Format; 15] = [
         Format::KeePassXc,
         Format::KeePass2,
         Format::Bitwarden,
         Format::Cxf,
+        Format::OnePassword,
+        Format::ProtonPass,
+        Format::Dashlane,
+        Format::Enpass,
+        Format::Keeper,
+        Format::LastPass,
+        Format::NordPass,
+        Format::RoboForm,
+        Format::Chrome,
+        Format::Firefox,
+        Format::Apple,
     ];
 
     pub fn id(self) -> &'static str {
@@ -34,6 +66,17 @@ impl Format {
             Format::KeePass2 => "keepass2",
             Format::Bitwarden => "bitwarden",
             Format::Cxf => "cxf",
+            Format::OnePassword => "1password",
+            Format::ProtonPass => "protonpass",
+            Format::Dashlane => "dashlane",
+            Format::Enpass => "enpass",
+            Format::Keeper => "keeper",
+            Format::LastPass => "lastpass",
+            Format::NordPass => "nordpass",
+            Format::RoboForm => "roboform",
+            Format::Chrome => "chrome",
+            Format::Firefox => "firefox",
+            Format::Apple => "apple",
         }
     }
 
@@ -45,7 +88,25 @@ impl Format {
                 "Bitwarden / Vaultwarden JSON export (plain or password protected)"
             }
             Format::Cxf => "FIDO Credential Exchange Format 1.0 (JSON)",
+            Format::OnePassword => "1Password export (.1pux)",
+            Format::ProtonPass => "Proton Pass export (unencrypted .zip or data.json)",
+            Format::Dashlane => "Dashlane CSV export (.zip or credentials.csv)",
+            Format::Enpass => "Enpass JSON export",
+            Format::Keeper => "Keeper JSON export",
+            Format::LastPass => "LastPass CSV export",
+            Format::NordPass => "NordPass CSV export",
+            Format::RoboForm => "RoboForm CSV export",
+            Format::Chrome => "Chrome / Edge / Brave passwords CSV",
+            Format::Firefox => "Firefox passwords CSV",
+            Format::Apple => "Apple Passwords / Safari CSV",
         }
+    }
+
+    pub fn can_write(self) -> bool {
+        matches!(
+            self,
+            Format::KeePassXc | Format::KeePass2 | Format::Bitwarden | Format::Cxf
+        )
     }
 
     pub fn needs_password_to_read(self) -> bool {
@@ -68,6 +129,17 @@ impl FromStr for Format {
             "keepass2" | "keepass" | "kp2" => Format::KeePass2,
             "bitwarden" | "bitwarden-json" | "vaultwarden" | "bw" => Format::Bitwarden,
             "cxf" | "fido-cxf" => Format::Cxf,
+            "1password" | "1pux" | "onepassword" | "op" => Format::OnePassword,
+            "protonpass" | "proton" | "proton-pass" => Format::ProtonPass,
+            "dashlane" => Format::Dashlane,
+            "enpass" => Format::Enpass,
+            "keeper" => Format::Keeper,
+            "lastpass" | "lp" => Format::LastPass,
+            "nordpass" => Format::NordPass,
+            "roboform" => Format::RoboForm,
+            "chrome" | "edge" | "brave" | "chromium" => Format::Chrome,
+            "firefox" => Format::Firefox,
+            "apple" | "safari" | "icloud" => Format::Apple,
             other => return Err(format!("unknown format '{other}'")),
         })
     }
@@ -97,20 +169,63 @@ pub fn detect(data: &[u8]) -> Option<Format> {
     if data.starts_with(&kdbx::SIGNATURE) {
         return Some(Format::KeePassXc);
     }
+    if tabular::is_zip(data) {
+        let names = tabular::zip_names(data);
+        return if onepassword::detect(&names) {
+            Some(Format::OnePassword)
+        } else if protonpass::detect_zip(&names) {
+            Some(Format::ProtonPass)
+        } else if dashlane::detect_zip(&names) {
+            Some(Format::Dashlane)
+        } else {
+            None
+        };
+    }
     let text = std::str::from_utf8(data).ok()?;
     let trimmed = text.trim_start_matches('\u{feff}').trim_start();
     if !trimmed.starts_with('{') {
-        return None;
+        return detect_csv(data);
     }
     if trimmed.contains("\"exporterRpId\"") && trimmed.contains("\"accounts\"") {
         return Some(Format::Cxf);
+    }
+    if protonpass::detect_json(trimmed) {
+        return Some(Format::ProtonPass);
+    }
+    if keeper::detect(trimmed) {
+        return Some(Format::Keeper);
     }
     if trimmed.contains("\"encrypted\"")
         && (trimmed.contains("\"items\"") || trimmed.contains("\"passwordProtected\""))
     {
         return Some(Format::Bitwarden);
     }
+    if enpass::detect(trimmed) {
+        return Some(Format::Enpass);
+    }
     None
+}
+
+fn detect_csv(data: &[u8]) -> Option<Format> {
+    let header = tabular::first_line(data)?;
+    if let Some(b) = browser::Browser::detect(&header) {
+        return Some(match b {
+            browser::Browser::Chrome => Format::Chrome,
+            browser::Browser::Firefox => Format::Firefox,
+            browser::Browser::Apple => Format::Apple,
+        });
+    }
+    if lastpass::detect(&header) {
+        Some(Format::LastPass)
+    } else if dashlane::detect_csv(&header) {
+        Some(Format::Dashlane)
+    } else if nordpass::detect(&header) {
+        Some(Format::NordPass)
+    } else if roboform::detect(&header) {
+        Some(Format::RoboForm)
+    } else {
+        None
+    }
 }
 
 pub fn read(
@@ -123,6 +238,17 @@ pub fn read(
         Format::KeePassXc | Format::KeePass2 => kdbx::read(data, options, report)?,
         Format::Bitwarden => bitwarden::read(data, options, report)?,
         Format::Cxf => cxf::read(data, report)?,
+        Format::OnePassword => onepassword::read(data, report)?,
+        Format::ProtonPass => protonpass::read(data, report)?,
+        Format::Dashlane => dashlane::read(data, report)?,
+        Format::Enpass => enpass::read(data, report)?,
+        Format::Keeper => keeper::read(data, report)?,
+        Format::LastPass => lastpass::read(data, report)?,
+        Format::NordPass => nordpass::read(data, report)?,
+        Format::RoboForm => roboform::read(data, report)?,
+        Format::Chrome => browser::read(data, browser::Browser::Chrome, report)?,
+        Format::Firefox => browser::read(data, browser::Browser::Firefox, report)?,
+        Format::Apple => browser::read(data, browser::Browser::Apple, report)?,
     };
     report.items_read = vault.items.len();
     Ok(vault)
@@ -139,6 +265,10 @@ pub fn write(
         Format::KeePass2 => kdbx::write(vault, kdbx::Flavor::KeePass2, options, report),
         Format::Bitwarden => bitwarden::write(vault, options, report),
         Format::Cxf => cxf::write(vault, report),
+        other => Err(Error::Unsupported(format!(
+            "{} can only be read; write to keepassxc, keepass2, bitwarden or cxf",
+            other.description()
+        ))),
     }
 }
 
@@ -174,7 +304,7 @@ mod tests {
         for f in Format::ALL {
             assert_eq!(f.id().parse::<Format>().unwrap(), f);
         }
-        assert!("lastpass".parse::<Format>().is_err());
+        assert!("onenote".parse::<Format>().is_err());
     }
 
     #[test]
@@ -188,6 +318,27 @@ mod tests {
             detect(br#" {"version":{"major":1,"minor":0},"exporterRpId":"x","accounts":[]}"#),
             Some(Format::Cxf)
         );
-        assert_eq!(detect(b"name,url,username,password"), None);
+        assert_eq!(detect(b"name,url,username,password"), Some(Format::Chrome));
+        assert_eq!(
+            detect(b"url,username,password,totp,extra,name,grouping,fav\n"),
+            Some(Format::LastPass)
+        );
+        assert_eq!(detect(b"a,b,c\n"), None);
+        assert_eq!(
+            detect(br#"{"version":"1","userId":"u","encrypted":false,"vaults":{}}"#),
+            Some(Format::ProtonPass)
+        );
+        assert_eq!(
+            detect(br#"{"shared_folders":[],"records":[{"login_url":""}]}"#),
+            Some(Format::Keeper)
+        );
+        assert_eq!(
+            detect(br#"{"folders":[],"items":[{"uuid":"x","fields":[]}]}"#),
+            Some(Format::Enpass)
+        );
+        let pux = onepassword::tests::zip(&[("export.data", b"{}")]);
+        assert_eq!(detect(&pux), Some(Format::OnePassword));
+        let dash = onepassword::tests::zip(&[("credentials.csv", b"x")]);
+        assert_eq!(detect(&dash), Some(Format::Dashlane));
     }
 }

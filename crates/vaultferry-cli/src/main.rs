@@ -247,6 +247,12 @@ fn convert(
     report_path: Option<&Path>,
     force: bool,
 ) -> Result<Report> {
+    if !to.can_write() {
+        bail!(
+            "{} can only be read; write to keepassxc, keepass2, bitwarden or cxf",
+            to.description()
+        );
+    }
     if encrypt && to != Format::Bitwarden {
         bail!("--encrypt only applies to Bitwarden output; KeePass output is always encrypted");
     }
@@ -277,7 +283,7 @@ fn convert(
     let needs_password = match to {
         Format::KeePassXc | Format::KeePass2 => options.keyfile.is_none(),
         Format::Bitwarden => encrypt,
-        Format::Cxf => false,
+        _ => false,
     };
     if needs_password {
         options.password = Some(passwords.output()?);
@@ -336,7 +342,12 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Formats => {
             for format in Format::ALL {
-                println!("{:<10} {}", format.id(), format.description());
+                let mode = if format.can_write() {
+                    "read/write"
+                } else {
+                    "read"
+                };
+                println!("{:<10} {:<11} {}", format.id(), mode, format.description());
             }
             Ok(Outcome::Complete)
         }
