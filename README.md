@@ -150,4 +150,4 @@ Requires Rust 1.89 or newer.
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+MIT © Fonix. See [LICENSE](LICENSE).

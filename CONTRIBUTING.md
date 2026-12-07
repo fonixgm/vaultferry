@@ -26,4 +26,4 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-By contributing you agree that your work is licensed under GPL-3.0-or-later.
+By contributing you agree that your work is licensed under the MIT license.
