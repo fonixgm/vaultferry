@@ -23,7 +23,7 @@ Repeat password:
 |---|---|---|---|
 | KeePassXC `.kdbx` (KDBX 3.1 / 4) | yes | yes (KDBX 4) | passkeys, TOTP, attachments, groups, history |
 | KeePass 2 `.kdbx` | yes | yes (KDBX 4) | TOTP as native `TimeOtp-*` fields |
-| Bitwarden / Vaultwarden JSON | yes | yes | plain and password-protected exports |
+| Bitwarden / Vaultwarden JSON | yes | yes | plain and password-protected exports; reads the ZIP export with attachments |
 | FIDO Credential Exchange Format 1.0 (JSON) | yes | yes | the new industry standard for passkey export |
 | CXF with attachments (`cxf-zip`) | yes | yes | `index.json` + `documents/`, the CXP archive layout without encryption |
 | 1Password `.1pux` | yes | no | attachments included; 1Password does not export passkey keys |
@@ -40,7 +40,45 @@ Any reader can feed any writer. The import-only readers follow the vendors'
 documented export layouts; please open an issue with an anonymised sample if
 an export from your version is not read correctly.
 
-### What is preserved
+### Support matrix
+
+✓ carried over in full · ◐ partial (see note) · — not in the vendor's export
+
+What each reader takes from an export:
+
+| Source | Login | Note | Card | Identity | SSH key | Passkey | TOTP | Custom fields | History | Attachments | Folders | Certificates |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| KeePassXC / KeePass 2 | ✓ | ✓ | ◐ a | ◐ a | ◐ a | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ i |
+| Bitwarden JSON | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ b | ◐ c | ◐ b |
+| CXF / `cxf-zip` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ d | ◐ e | ✓ | ◐ e |
+| 1Password `.1pux` | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ◐ f | ✓ i |
+| Proton Pass | ✓ | ✓ | ✓ | ✓ | ✓ | — g | ✓ | ✓ | — | — | ◐ f | — |
+| Enpass JSON | ✓ | ✓ | ✓ | ✓ | ◐ h | — | ✓ | ✓ | — | ✓ | ✓ | ✓ i |
+| Keeper JSON | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | — | — | ✓ | — |
+| Dashlane CSV | ✓ | ✓ | ✓ | ◐ h | — | — | ✓ | ◐ h | — | — | ◐ j | — |
+| LastPass CSV | ✓ | ✓ | ✓ | ◐ k | ◐ h | — | ✓ | ◐ h | — | — | ✓ | — |
+| NordPass CSV | ✓ | ✓ | ✓ | ✓ | — | — | — | ✓ | — | — | ✓ | — |
+| RoboForm CSV | ✓ | ✓ | — | — | — | — | ✓ | ✓ | — | — | ✓ | — |
+| Browser CSVs | ✓ | ◐ l | — | — | — | — | ◐ l | — | — | — | — | — |
+
+a. KeePass has no item types. Entries written by vaultferry keep their type
+   and are restored; other entries are read as logins with custom fields.
+b. The plain JSON export has no files. The ZIP export ("JSON with attachments")
+   is read; its files are matched to items by name.
+c. An item in several collections is placed in the first one (reported).
+d. Password history keeps the passwords but not their dates.
+e. Plain `cxf` has no room for files; `cxf-zip` keeps them and checks their hash.
+f. Vaults become top-level folders; these managers have no nested folders.
+g. Proton Pass exports passkeys in an undocumented encoding; they are reported
+   as lost.
+h. Kept as custom fields on a note instead of a typed item.
+i. As attachments, byte for byte; see Certificates below.
+j. Dashlane's category becomes the folder.
+k. LastPass "Address" secure notes become identities; other note types keep
+   their fields.
+l. Firefox and Chrome export no notes or TOTP; Apple Passwords exports both.
+
+What each writer can store:
 
 | | KeePassXC | KeePass 2 | Bitwarden JSON | CXF / `cxf-zip` |
 |---|---|---|---|---|
@@ -75,6 +113,15 @@ an export from your version is not read correctly.
 When an item has several passkeys or TOTP codes and the target only holds
 one, the extras become separate entries or extra fields; the report lists
 each case.
+
+### Certificates
+
+No supported manager has a certificate type. Certificates and keys
+(`.pem`, `.crt`, `.cer`, `.der`, `.p12`, `.pfx`, `.p7b`, `.key`, `.csr`, or any
+file starting with `-----BEGIN`) are carried as ordinary attachments, byte for
+byte, and the report lists each one so nothing is left implicit. In CXF they
+become file credentials inside `cxf-zip`. Bitwarden cannot import files from
+an export, so for Bitwarden output use `--attachments-dir` and re-upload them.
 
 ## Usage
 
