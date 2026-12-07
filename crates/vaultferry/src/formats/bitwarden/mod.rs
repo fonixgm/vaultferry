@@ -1,6 +1,8 @@
 //! Account-restricted encrypted exports use the account key and can only be
-//! opened by Bitwarden. JSON exports never contain attachments.
+//! opened by Bitwarden. Plain JSON exports carry no attachments; the ZIP
+//! export does (see `archive`).
 
+pub(super) mod archive;
 mod crypto;
 
 use std::collections::HashMap;
@@ -24,7 +26,7 @@ use crate::totp::Totp;
 
 use super::{KdfStrength, ReadOptions, WriteOptions};
 
-const FORMAT: &str = "Bitwarden JSON";
+pub(super) const FORMAT: &str = "Bitwarden JSON";
 
 const TYPE_LOGIN: u8 = 1;
 const TYPE_NOTE: u8 = 2;
@@ -287,6 +289,17 @@ fn json_error(e: serde_json::Error) -> Error {
 }
 
 pub fn read(data: &[u8], options: &ReadOptions, report: &mut Report) -> Result<Vault> {
+    if super::tabular::is_zip(data) {
+        return archive::read(
+            data,
+            |json, report| read_json(json, options, report),
+            report,
+        );
+    }
+    read_json(data, options, report)
+}
+
+fn read_json(data: &[u8], options: &ReadOptions, report: &mut Report) -> Result<Vault> {
     let envelope: Envelope = serde_json::from_slice(data).map_err(json_error)?;
     if !envelope.encrypted {
         return parse_plain(data, report);

@@ -88,7 +88,7 @@ impl Format {
             Format::KeePassXc => "KeePassXC database (.kdbx, KDBX 4)",
             Format::KeePass2 => "KeePass 2 database (.kdbx, KDBX 4, TimeOtp fields)",
             Format::Bitwarden => {
-                "Bitwarden / Vaultwarden JSON export (plain or password protected)"
+                "Bitwarden / Vaultwarden JSON export (plain, password protected or ZIP with attachments)"
             }
             Format::Cxf => "FIDO Credential Exchange Format 1.0 (JSON)",
             Format::CxfArchive => "CXF 1.0 with attachments (unencrypted ZIP, CXP archive layout)",
@@ -188,6 +188,8 @@ pub fn detect(data: &[u8]) -> Option<Format> {
             Some(Format::ProtonPass)
         } else if dashlane::detect_zip(&names) {
             Some(Format::Dashlane)
+        } else if bitwarden::archive::detect(&names) {
+            Some(Format::Bitwarden)
         } else {
             None
         };
