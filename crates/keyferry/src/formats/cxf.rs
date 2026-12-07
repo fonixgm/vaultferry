@@ -211,7 +211,7 @@ fn read_item(src: &CxfItem, report: &mut Report) -> Item {
                     "SSH key converted from PKCS#8 DER to PEM; public key not included in CXF",
                 );
             }
-            Credential::CustomFields(c) => read_custom_fields(c, &mut item),
+            Credential::CustomFields(c) => read_custom_fields(c, &mut item, report),
             Credential::GeneratedPassword(c) => item.password_history.push(PasswordHistoryEntry {
                 password: SecretString::from(c.password.as_str()),
                 last_used: None,
@@ -301,7 +301,7 @@ fn read_totp(c: &TotpCredential, item: &mut Item, report: &mut Report) {
     });
 }
 
-fn read_custom_fields(c: &CustomFieldsCredential, item: &mut Item) {
+fn read_custom_fields(c: &CustomFieldsCredential, item: &mut Item, report: &mut Report) {
     for field in &c.fields {
         let (label, value, kind) = match field {
             EditableFieldValue::String(f) => (
@@ -354,7 +354,10 @@ fn read_custom_fields(c: &CustomFieldsCredential, item: &mut Item) {
                 String::from(f.value.clone()),
                 FieldKind::Text,
             ),
-            _ => continue,
+            _ => {
+                report.lost(item, "custom field of an unsupported type skipped");
+                continue;
+            }
         };
         let name = label.or_else(|| c.label.clone()).unwrap_or_default();
         item.fields.push(CustomField::new(name, value, kind));
