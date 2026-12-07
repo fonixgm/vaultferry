@@ -40,8 +40,11 @@ fn derive(password: &SecretString, salt: &str, kdf: &Kdf) -> Result<Keys> {
     let mut master = Zeroizing::new([0u8; 32]);
     match *kdf {
         Kdf::Pbkdf2 { iterations } => {
-            if iterations < 5_000 {
-                return Err(Error::invalid(FORMAT, "PBKDF2 iteration count is too low"));
+            if !(5_000..=2_000_000).contains(&iterations) {
+                return Err(Error::invalid(
+                    FORMAT,
+                    "PBKDF2 iteration count is outside Bitwarden's range",
+                ));
             }
             pbkdf2::pbkdf2_hmac::<Sha256>(
                 password.expose().as_bytes(),
@@ -55,8 +58,14 @@ fn derive(password: &SecretString, salt: &str, kdf: &Kdf) -> Result<Keys> {
             memory_mib,
             parallelism,
         } => {
-            if memory_mib < 16 || iterations < 2 || parallelism < 1 {
-                return Err(Error::invalid(FORMAT, "Argon2id parameters are too weak"));
+            if !(16..=1024).contains(&memory_mib)
+                || !(2..=10).contains(&iterations)
+                || !(1..=16).contains(&parallelism)
+            {
+                return Err(Error::invalid(
+                    FORMAT,
+                    "Argon2id parameters are outside Bitwarden's range",
+                ));
             }
             let salt_hash = Sha256::digest(salt.as_bytes());
             let config = argon2::Config {
