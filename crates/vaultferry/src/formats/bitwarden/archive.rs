@@ -151,5 +151,9 @@ mod tests {
         assert_eq!(vault.items[2].attachments[0].data.expose(), b"two");
         assert_eq!(vault.items[3].title, "Gone");
         assert_eq!(vault.items[3].attachments.len(), 1);
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.message.contains("'ca.pem' looks like a certificate")));
     }
 }

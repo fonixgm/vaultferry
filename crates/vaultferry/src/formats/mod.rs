@@ -264,7 +264,37 @@ pub fn read(
         Format::Apple => browser::read(data, browser::Browser::Apple, report)?,
     };
     report.items_read = vault.items.len();
+    note_certificates(&vault, report);
     Ok(vault)
+}
+
+const CERTIFICATE_EXTENSIONS: &[&str] = &[
+    "pem", "crt", "cer", "der", "p12", "pfx", "p7b", "p7c", "key", "csr",
+];
+
+/// No supported manager has a certificate type, so certificates and keys stay
+/// attachments; the report says so rather than leaving it implicit.
+fn note_certificates(vault: &Vault, report: &mut Report) {
+    for item in &vault.items {
+        for attachment in &item.attachments {
+            let extension = attachment
+                .name
+                .rsplit_once('.')
+                .map(|(_, e)| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            if CERTIFICATE_EXTENSIONS.contains(&extension.as_str())
+                || attachment.data.expose().starts_with(b"-----BEGIN ")
+            {
+                report.info(
+                    item,
+                    format!(
+                        "attachment '{}' looks like a certificate or key; kept byte-for-byte as                          an attachment",
+                        attachment.name
+                    ),
+                );
+            }
+        }
+    }
 }
 
 pub fn write(
