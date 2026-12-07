@@ -127,10 +127,9 @@ an export, so for Bitwarden output use `--attachments-dir` and re-upload them.
 
 Download the archive for your system from the
 [Releases page](https://github.com/fonixgm/vaultferry/releases), unpack it and
-run `vaultferry --help`. Binaries are published for Windows, Linux (x64 and
-ARM64) and macOS (Apple Silicon and Intel).
+run `vaultferry --help`. A Windows binary is published there.
 
-With a Rust toolchain you can also build it yourself:
+On Linux and macOS, or to build it yourself, use a Rust toolchain:
 
 ```sh
 cargo install --git https://github.com/fonixgm/vaultferry vaultferry-cli
