@@ -149,9 +149,13 @@ fn read_item(raw: &Value, archive: &mut Archive<'_>, report: &mut Report) -> Ite
         if let Some(password) = str_of(&old["value"]) {
             item.password_history.push(PasswordHistoryEntry {
                 password: password.into(),
-                last_used: old["time"]
-                    .as_i64()
-                    .and_then(|s| DateTime::from_timestamp(s, 0)),
+                last_used: old["time"].as_i64().and_then(|t| {
+                    if t > 100_000_000_000 {
+                        DateTime::from_timestamp_millis(t)
+                    } else {
+                        DateTime::from_timestamp(t, 0)
+                    }
+                }),
             });
         }
     }

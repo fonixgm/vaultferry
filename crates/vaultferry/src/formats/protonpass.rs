@@ -82,6 +82,50 @@ fn secret(value: &Value) -> Option<SecretString> {
         .map(SecretString::from)
 }
 
+const IDENTITY_KEYS: &[&str] = &[
+    "fullName",
+    "firstName",
+    "middleName",
+    "lastName",
+    "email",
+    "phoneNumber",
+    "organization",
+    "streetAddress",
+    "city",
+    "stateOrProvince",
+    "zipOrPostalCode",
+    "countryOrRegion",
+    "socialSecurityNumber",
+    "passportNumber",
+    "licenseNumber",
+    "extraPersonalDetails",
+    "extraAddressDetails",
+    "extraContactDetails",
+    "extraWorkDetails",
+    "extraSections",
+];
+
+fn read_extra_fields(item: &mut Item, fields: &Value, report: &mut Report) {
+    for field in fields.as_array().into_iter().flatten() {
+        let name = text(&field["fieldName"]).unwrap_or_else(|| "Field".into());
+        let data = &field["data"];
+        match field["type"].as_str() {
+            Some("totp") => tabular::add_totp(item, data["totpUri"].as_str(), report),
+            Some("hidden") => {
+                tabular::add_field(item, &name, data["content"].as_str(), FieldKind::Hidden);
+            }
+            Some("timestamp") => {
+                let value = match &data["timestamp"] {
+                    Value::Number(n) => Some(n.to_string()),
+                    other => other.as_str().map(str::to_string),
+                };
+                tabular::add_field(item, &name, value.as_deref(), FieldKind::Text);
+            }
+            _ => tabular::add_field(item, &name, data["content"].as_str(), FieldKind::Text),
+        }
+    }
+}
+
 fn read_item(raw: &Value, report: &mut Report) -> Option<Item> {
     let data = &raw["data"];
     let metadata = &data["metadata"];
@@ -183,7 +227,7 @@ fn read_item(raw: &Value, report: &mut Report) -> Option<Item> {
             item.ssh_key = secret(&content["privateKey"]).map(|private_key| SshKey {
                 private_key,
                 public_key: text(&content["publicKey"]),
-                fingerprint: None,
+                fingerprint: text(&content["fingerprint"]),
             });
         }
         "wifi" => {
@@ -206,13 +250,42 @@ fn read_item(raw: &Value, report: &mut Report) -> Option<Item> {
         }
     }
 
-    for field in data["extraFields"].as_array().into_iter().flatten() {
-        let name = text(&field["fieldName"]).unwrap_or_else(|| "Field".into());
-        let value = field["data"]["content"].as_str();
-        match field["type"].as_str() {
-            Some("totp") => tabular::add_totp(&mut item, value, report),
-            Some("hidden") => tabular::add_field(&mut item, &name, value, FieldKind::Hidden),
-            _ => tabular::add_field(&mut item, &name, value, FieldKind::Text),
+    read_extra_fields(&mut item, &data["extraFields"], report);
+    for section in content["sections"].as_array().into_iter().flatten() {
+        read_extra_fields(&mut item, &section["sectionFields"], report);
+    }
+    if kind == "identity" {
+        for key in [
+            "extraPersonalDetails",
+            "extraAddressDetails",
+            "extraContactDetails",
+            "extraWorkDetails",
+        ] {
+            read_extra_fields(&mut item, &content[key], report);
+        }
+        for section in content["extraSections"].as_array().into_iter().flatten() {
+            read_extra_fields(&mut item, &section["sectionFields"], report);
+        }
+    }
+    if !matches!(
+        kind,
+        "login" | "alias" | "note" | "creditCard" | "sshKey" | "wifi"
+    ) {
+        let mapped: &[&str] = if kind == "identity" {
+            IDENTITY_KEYS
+        } else {
+            &[]
+        };
+        for (key, value) in content.as_object().into_iter().flatten() {
+            if mapped.contains(&key.as_str()) {
+                continue;
+            }
+            let value = match value {
+                Value::String(s) => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            };
+            tabular::add_field(&mut item, key, value.as_deref(), FieldKind::Text);
         }
     }
 
@@ -235,7 +308,8 @@ mod tests {
        "data":{"metadata":{"name":"Mail","note":"n","itemUuid":"x"},"type":"login",
                "content":{"itemEmail":"jane@mail.test","itemUsername":"","password":"pw","urls":["https://mail.test"],
                           "totpUri":"otpauth://totp/Mail?secret=JBSWY3DPEHPK3PXP","passkeys":[]},
-               "extraFields":[{"fieldName":"PIN","type":"hidden","data":{"content":"1234"}}]}},
+               "extraFields":[{"fieldName":"PIN","type":"hidden","data":{"content":"1234"}},
+                              {"fieldName":"2FA","type":"totp","data":{"totpUri":"otpauth://totp/B?secret=KRSXG5CTMVRXEZLU"}}]}},
       {"itemId":"i2","state":1,"data":{"metadata":{"name":"Visa"},"type":"creditCard",
        "content":{"cardholderName":"Jane","number":"4111","verificationNumber":"123","expirationDate":"2030-04","pin":""},"extraFields":[]}},
       {"itemId":"i3","state":2,"data":{"metadata":{"name":"old"},"type":"note","content":{},"extraFields":[]}}
@@ -250,7 +324,7 @@ mod tests {
         let login = &vault.items[0];
         assert_eq!(login.username.as_deref(), Some("jane@mail.test"));
         assert!(login.favorite);
-        assert_eq!(login.totp.len(), 1);
+        assert_eq!(login.totp.len(), 2);
         assert_eq!(login.fields[0].kind, FieldKind::Hidden);
         let card = vault.items[1].card.as_ref().unwrap();
         assert_eq!(card.exp_month.as_deref(), Some("4"));
