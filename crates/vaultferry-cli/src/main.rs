@@ -180,7 +180,7 @@ fn create_private(path: &Path, force: bool) -> Result<fs::File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
     let file = options.open(path).with_context(|| {
         if path.exists() && !force {
@@ -216,6 +216,12 @@ fn save_attachments(vault: &Vault, dir: &Path) -> Result<usize> {
             .collect();
         let item_dir = dir.join(sanitize(&format!("{} {}", item.label(), id_suffix)));
         fs::create_dir_all(&item_dir)?;
+        if fs::symlink_metadata(&item_dir)?.file_type().is_symlink() {
+            bail!(
+                "{} is a symbolic link; refusing to write through it",
+                item_dir.display()
+            );
+        }
         let mut used = HashSet::new();
         for attachment in &item.attachments {
             let base = sanitize(&attachment.name);
@@ -264,7 +270,10 @@ fn convert(
             );
         }
     }
-    if report_path.is_some_and(|r| r == output || r == input) {
+    let same = |a: &Path, b: &Path| {
+        a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+    };
+    if report_path.is_some_and(|r| same(r, output) || same(r, input)) {
         bail!("the report path must differ from the input and output files");
     }
     let data = read_secret_file(input)?;
