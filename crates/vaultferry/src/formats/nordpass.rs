@@ -1,10 +1,10 @@
 //! NordPass CSV export. One table holds every item type, told apart by the
 //! `type` column (`password`, `note`, `credit_card`, `identity`, `folder`).
-//! `additional_urls` is a JSON array; card expiry is `MM/YY`.
+//! `additional_urls` and `custom_fields` are JSON arrays; card expiry is `MM/YY`.
 
 use super::tabular::{self, Row};
 use crate::error::Result;
-use crate::model::{Card, Identity, Item, ItemKind, Vault};
+use crate::model::{Card, FieldKind, Identity, Item, ItemKind, Vault};
 use crate::report::Report;
 
 pub const FORMAT: &str = "NordPass CSV";
@@ -41,6 +41,7 @@ pub fn read(data: &[u8], report: &mut Report) -> Result<Vault> {
 fn read_row(row: &Row, kind: &str, report: &mut Report) -> Item {
     let mut item = tabular::new_item(row.string("name"));
     item.notes = row.secret("note");
+    read_custom_fields(&mut item, row.get("custom_fields"), report);
     match kind {
         "note" => item.kind = ItemKind::Note,
         "credit_card" => {
@@ -60,7 +61,7 @@ fn read_row(row: &Row, kind: &str, report: &mut Report) -> Item {
                 ..Card::default()
             });
             if let Some(zip) = row.get("zipcode") {
-                tabular::add_field(&mut item, "ZIP code", Some(zip), Default::default());
+                tabular::add_field(&mut item, "ZIP code", Some(zip), FieldKind::Text);
             }
         }
         "identity" => {
@@ -102,6 +103,46 @@ fn read_row(row: &Row, kind: &str, report: &mut Report) -> Item {
         }
     }
     item
+}
+
+#[derive(serde::Deserialize)]
+struct NordPassField {
+    #[serde(default)]
+    label: String,
+    #[serde(default, rename = "type")]
+    kind: String,
+    #[serde(default)]
+    value: String,
+}
+
+fn read_custom_fields(item: &mut Item, value: Option<&str>, report: &mut Report) {
+    let Some(value) = value else {
+        return;
+    };
+    match serde_json::from_str::<Vec<NordPassField>>(value) {
+        Ok(fields) => {
+            for field in fields {
+                let kind = if field.kind == "hidden" {
+                    FieldKind::Hidden
+                } else {
+                    FieldKind::Text
+                };
+                let name = if field.label.is_empty() {
+                    "Field"
+                } else {
+                    &field.label
+                };
+                tabular::add_field(item, name, Some(&field.value), kind);
+            }
+        }
+        Err(_) => {
+            tabular::add_field(item, "Custom fields", Some(value), FieldKind::Hidden);
+            report.changed(
+                item,
+                "NordPass custom fields could not be parsed; kept as text",
+            );
+        }
+    }
 }
 
 fn additional_urls(value: Option<&str>) -> Vec<String> {

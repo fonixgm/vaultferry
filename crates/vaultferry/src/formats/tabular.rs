@@ -14,6 +14,7 @@ const MAX_ARCHIVE_ENTRY: u64 = 256 * 1024 * 1024;
 pub(crate) struct Row {
     cells: HashMap<String, Zeroizing<String>>,
     order: Vec<String>,
+    extra: Vec<Zeroizing<String>>,
 }
 
 impl Row {
@@ -30,6 +31,11 @@ impl Row {
 
     pub fn secret(&self, key: &str) -> Option<SecretString> {
         self.get(key).map(SecretString::from)
+    }
+
+    /// Cells past the last header column (some exporters spill into them).
+    pub fn extra(&self) -> impl Iterator<Item = &str> {
+        self.extra.iter().map(|v| v.as_str())
     }
 
     pub fn columns(&self) -> impl Iterator<Item = (&str, &str)> {
@@ -77,6 +83,11 @@ pub(crate) fn parse(data: &[u8], format: &'static str) -> Result<Vec<Row>> {
         rows.push(Row {
             cells,
             order: headers.clone(),
+            extra: record
+                .iter()
+                .skip(headers.len())
+                .map(|v| Zeroizing::new(v.to_string()))
+                .collect(),
         });
     }
     Ok(rows)
