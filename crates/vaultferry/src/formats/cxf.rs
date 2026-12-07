@@ -302,6 +302,7 @@ fn read_item(src: &CxfItem, documents: Option<&Documents>, report: &mut Report) 
         && item.password.is_none()
         && item.passkeys.is_empty()
         && item.totp.is_empty()
+        && item.urls.is_empty()
         && item.notes.is_some()
     {
         item.kind = ItemKind::Note;

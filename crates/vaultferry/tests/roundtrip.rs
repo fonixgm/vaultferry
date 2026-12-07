@@ -539,3 +539,23 @@ fn cxf_archive_keeps_attachments() {
         .iter()
         .any(|f| f.message.contains("attachment")));
 }
+
+#[test]
+fn cxf_keeps_a_login_with_only_urls_and_notes() {
+    let mut item = Item {
+        title: "bookmark".into(),
+        kind: ItemKind::Login,
+        notes: Some(SecretString::new("n")),
+        ..Item::default()
+    };
+    item.urls.push(Url::new("https://example.test"));
+    let vault = Vault {
+        items: vec![item],
+        ..Vault::default()
+    };
+    let mut report = Report::new();
+    let bytes = write(Format::Cxf, &vault, &write_opts(false), &mut report).unwrap();
+    let back = read(Format::Cxf, &bytes, &read_opts(), &mut report).unwrap();
+    assert_eq!(back.items[0].kind, ItemKind::Login);
+    assert_eq!(back.items[0].urls.len(), 1);
+}
