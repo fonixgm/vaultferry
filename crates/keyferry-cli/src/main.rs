@@ -164,6 +164,12 @@ fn sanitize(name: &str) -> String {
 }
 
 fn create_private(path: &Path, force: bool) -> Result<fs::File> {
+    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        bail!(
+            "{} is a symbolic link; refusing to write through it",
+            path.display()
+        );
+    }
     let mut options = OpenOptions::new();
     options.write(true);
     if force {
@@ -320,6 +326,11 @@ fn inspect(
     Ok(())
 }
 
+enum Outcome {
+    Complete,
+    Lossy,
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
@@ -327,7 +338,7 @@ fn main() -> ExitCode {
             for format in Format::ALL {
                 println!("{:<10} {}", format.id(), format.description());
             }
-            Ok(())
+            Ok(Outcome::Complete)
         }
         Command::Inspect {
             from,
@@ -341,7 +352,8 @@ fn main() -> ExitCode {
             &Passwords {
                 from_stdin: password_stdin,
             },
-        ),
+        )
+        .map(|()| Outcome::Complete),
         Command::Convert {
             from,
             to,
@@ -369,10 +381,18 @@ fn main() -> ExitCode {
             report.as_deref(),
             force,
         )
-        .map(|report| eprint!("{report}")),
+        .map(|report| {
+            eprint!("{report}");
+            if report.is_lossless() {
+                Outcome::Complete
+            } else {
+                Outcome::Lossy
+            }
+        }),
     };
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(Outcome::Complete) => ExitCode::SUCCESS,
+        Ok(Outcome::Lossy) => ExitCode::from(2),
         Err(err) => {
             eprintln!("error: {err:#}");
             ExitCode::FAILURE
