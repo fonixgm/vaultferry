@@ -520,3 +520,22 @@ fn kdbx_history_snapshots_are_not_nested() {
     let entries = count(&db.root());
     assert!(entries >= 3);
 }
+
+#[test]
+fn cxf_archive_keeps_attachments() {
+    let (vault, report) = roundtrip(Format::CxfArchive, false);
+    let original = sample_vault();
+    for item in &original.items {
+        let back = find(&vault, &item.title);
+        let names: Vec<_> = back.attachments.iter().map(|a| a.name.as_str()).collect();
+        let expected: Vec<_> = item.attachments.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, expected, "{}", item.title);
+        for (a, b) in back.attachments.iter().zip(&item.attachments) {
+            assert_eq!(a.data, b.data);
+        }
+    }
+    assert!(!report
+        .findings
+        .iter()
+        .any(|f| f.message.contains("attachment")));
+}

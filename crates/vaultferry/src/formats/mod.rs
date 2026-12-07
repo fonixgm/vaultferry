@@ -28,6 +28,7 @@ pub enum Format {
     KeePass2,
     Bitwarden,
     Cxf,
+    CxfArchive,
     OnePassword,
     ProtonPass,
     Dashlane,
@@ -42,11 +43,12 @@ pub enum Format {
 }
 
 impl Format {
-    pub const ALL: [Format; 15] = [
+    pub const ALL: [Format; 16] = [
         Format::KeePassXc,
         Format::KeePass2,
         Format::Bitwarden,
         Format::Cxf,
+        Format::CxfArchive,
         Format::OnePassword,
         Format::ProtonPass,
         Format::Dashlane,
@@ -66,6 +68,7 @@ impl Format {
             Format::KeePass2 => "keepass2",
             Format::Bitwarden => "bitwarden",
             Format::Cxf => "cxf",
+            Format::CxfArchive => "cxf-zip",
             Format::OnePassword => "1password",
             Format::ProtonPass => "protonpass",
             Format::Dashlane => "dashlane",
@@ -88,6 +91,7 @@ impl Format {
                 "Bitwarden / Vaultwarden JSON export (plain or password protected)"
             }
             Format::Cxf => "FIDO Credential Exchange Format 1.0 (JSON)",
+            Format::CxfArchive => "CXF 1.0 with attachments (unencrypted ZIP, CXP archive layout)",
             Format::OnePassword => "1Password export (.1pux)",
             Format::ProtonPass => "Proton Pass export (unencrypted .zip or data.json)",
             Format::Dashlane => "Dashlane CSV export (.zip or credentials.csv)",
@@ -105,7 +109,11 @@ impl Format {
     pub fn can_write(self) -> bool {
         matches!(
             self,
-            Format::KeePassXc | Format::KeePass2 | Format::Bitwarden | Format::Cxf
+            Format::KeePassXc
+                | Format::KeePass2
+                | Format::Bitwarden
+                | Format::Cxf
+                | Format::CxfArchive
         )
     }
 
@@ -129,6 +137,7 @@ impl FromStr for Format {
             "keepass2" | "keepass" | "kp2" => Format::KeePass2,
             "bitwarden" | "bitwarden-json" | "vaultwarden" | "bw" => Format::Bitwarden,
             "cxf" | "fido-cxf" => Format::Cxf,
+            "cxf-zip" | "cxf-archive" => Format::CxfArchive,
             "1password" | "1pux" | "onepassword" | "op" => Format::OnePassword,
             "protonpass" | "proton" | "proton-pass" => Format::ProtonPass,
             "dashlane" => Format::Dashlane,
@@ -171,7 +180,9 @@ pub fn detect(data: &[u8]) -> Option<Format> {
     }
     if tabular::is_zip(data) {
         let names = tabular::zip_names(data);
-        return if onepassword::detect(&names) {
+        return if cxf::detect_archive(&names) {
+            Some(Format::CxfArchive)
+        } else if onepassword::detect(&names) {
             Some(Format::OnePassword)
         } else if protonpass::detect_zip(&names) {
             Some(Format::ProtonPass)
@@ -237,7 +248,7 @@ pub fn read(
     let vault = match format {
         Format::KeePassXc | Format::KeePass2 => kdbx::read(data, options, report)?,
         Format::Bitwarden => bitwarden::read(data, options, report)?,
-        Format::Cxf => cxf::read(data, report)?,
+        Format::Cxf | Format::CxfArchive => cxf::read(data, report)?,
         Format::OnePassword => onepassword::read(data, report)?,
         Format::ProtonPass => protonpass::read(data, report)?,
         Format::Dashlane => dashlane::read(data, report)?,
@@ -265,8 +276,9 @@ pub fn write(
         Format::KeePass2 => kdbx::write(vault, kdbx::Flavor::KeePass2, options, report),
         Format::Bitwarden => bitwarden::write(vault, options, report),
         Format::Cxf => cxf::write(vault, report),
+        Format::CxfArchive => cxf::write_archive(vault, report),
         other => Err(Error::Unsupported(format!(
-            "{} can only be read; write to keepassxc, keepass2, bitwarden or cxf",
+            "{} can only be read; write to keepassxc, keepass2, bitwarden, cxf or cxf-zip",
             other.description()
         ))),
     }

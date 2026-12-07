@@ -1,7 +1,10 @@
 //! Steam Guard codes use the `steam` algorithm value, as Bitwarden does.
-//! `file` credentials live outside the JSON document and are not supported.
+//! `file` credentials point at files outside the JSON document. CXP ships
+//! them in a ZIP next to the (encrypted) index; the `cxf-zip` format uses the
+//! same layout unencrypted: `index.json` plus `documents/<base64url id>`.
 
 use std::collections::HashMap;
+use std::io::{Cursor, Write};
 
 use chrono::{DateTime, Datelike, Utc};
 use credential_exchange_format as cxf;
@@ -9,17 +12,19 @@ use cxf::{
     Account, AddressCredential, B64Url, BasicAuthCredential, Collection, Credential,
     CredentialScope, CreditCardCredential, CustomFieldsCredential, DriversLicenseCredential,
     EditableField, EditableFieldBoolean, EditableFieldConcealedString, EditableFieldString,
-    EditableFieldValue, EditableFieldYearMonth, GeneratedPasswordCredential, Header,
-    Item as CxfItem, LinkedItem, NoteCredential, OTPHashAlgorithm, PasskeyCredential,
+    EditableFieldValue, EditableFieldYearMonth, FileCredential, GeneratedPasswordCredential,
+    Header, Item as CxfItem, LinkedItem, NoteCredential, OTPHashAlgorithm, PasskeyCredential,
     PassportCredential, PersonNameCredential, TotpCredential, Version, B32,
 };
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
+use super::tabular::{self, Archive};
+use crate::encoding::b64url;
 use crate::error::{Error, Result};
 use crate::model::{
-    Card, CustomField, FieldKind, FolderPath, Identity, Item, ItemKind, PasswordHistoryEntry,
-    SshKey, Url, Vault,
+    Attachment, Card, CustomField, FieldKind, FolderPath, Identity, Item, ItemKind,
+    PasswordHistoryEntry, SshKey, Url, Vault,
 };
 use crate::passkey::Passkey;
 use crate::report::{Report, Severity};
@@ -29,7 +34,31 @@ use crate::totp::{OtpAlgorithm, OtpKind, Totp};
 const FORMAT: &str = "CXF";
 const EXPORTER: &str = "vaultferry";
 
+const INDEX: &str = "index.json";
+const DOCUMENTS: &str = "documents/";
+
+type Documents = HashMap<String, Zeroizing<Vec<u8>>>;
+
+pub fn detect_archive(names: &[String]) -> bool {
+    names.iter().any(|n| n == INDEX)
+}
+
 pub fn read(data: &[u8], report: &mut Report) -> Result<Vault> {
+    if !tabular::is_zip(data) {
+        return read_document(data, None, report);
+    }
+    let mut archive = Archive::open(data, FORMAT)?;
+    let index = archive.read(INDEX)?;
+    let mut documents = Documents::new();
+    for name in archive.names() {
+        if let Some(id) = name.strip_prefix(DOCUMENTS).filter(|id| !id.is_empty()) {
+            documents.insert(id.to_string(), archive.read(&name)?);
+        }
+    }
+    read_document(&index, Some(&documents), report)
+}
+
+fn read_document(data: &[u8], documents: Option<&Documents>, report: &mut Report) -> Result<Vault> {
     let header: Header =
         serde_json::from_slice(data).map_err(|e| Error::invalid(FORMAT, e.to_string()))?;
     if header.version.major != 1 {
@@ -51,7 +80,7 @@ pub fn read(data: &[u8], report: &mut Report) -> Result<Vault> {
             collect_folders(collection, &prefix, &mut vault.folders, &mut item_folders);
         }
         for cxf_item in &account.items {
-            let mut item = read_item(cxf_item, report);
+            let mut item = read_item(cxf_item, documents, report);
             item.folder = item_folders
                 .get(cxf_item.id.as_ref())
                 .cloned()
@@ -116,7 +145,7 @@ where
     text(field).map(SecretString::from)
 }
 
-fn read_item(src: &CxfItem, report: &mut Report) -> Item {
+fn read_item(src: &CxfItem, documents: Option<&Documents>, report: &mut Report) -> Item {
     let mut item = Item {
         id: src.id.to_string(),
         title: src.title.clone(),
@@ -258,13 +287,7 @@ fn read_item(src: &CxfItem, report: &mut Report) -> Item {
                 );
                 report.changed(&item, "Wi-Fi credential stored as custom fields");
             }
-            Credential::File(c) => report.lost(
-                &item,
-                format!(
-                    "attachment '{}' lives outside the CXF document and was not imported",
-                    c.name
-                ),
-            ),
+            Credential::File(c) => read_file(c, documents, &mut item, report),
             Credential::Unknown { ty, .. } => {
                 report.lost(&item, format!("unsupported CXF credential type '{ty}'"))
             }
@@ -382,7 +405,72 @@ fn read_custom_fields(c: &CustomFieldsCredential, item: &mut Item, report: &mut 
     }
 }
 
+fn read_file(
+    file: &FileCredential,
+    documents: Option<&Documents>,
+    item: &mut Item,
+    report: &mut Report,
+) {
+    let Some(data) = documents.and_then(|d| d.get(&b64url(file.id.as_ref()))) else {
+        report.lost(
+            item,
+            format!(
+                "attachment '{}' lives outside the CXF document and was not found",
+                file.name
+            ),
+        );
+        return;
+    };
+    if Sha256::digest(data.as_slice()).as_slice() != file.integrity_hash.as_ref() {
+        report.lost(
+            item,
+            format!(
+                "attachment '{}' does not match its integrity hash",
+                file.name
+            ),
+        );
+        return;
+    }
+    item.attachments.push(Attachment {
+        name: file.name.clone(),
+        data: SecretBytes::new(data.to_vec()),
+    });
+}
+
 pub fn write(vault: &Vault, report: &mut Report) -> Result<Zeroizing<Vec<u8>>> {
+    let header = build(vault, None, report)?;
+    let out =
+        serde_json::to_vec_pretty(&header).map_err(|e| Error::output(FORMAT, e.to_string()))?;
+    Ok(Zeroizing::new(out))
+}
+
+pub fn write_archive(vault: &Vault, report: &mut Report) -> Result<Zeroizing<Vec<u8>>> {
+    let mut documents = Vec::new();
+    let header = build(vault, Some(&mut documents), report)?;
+    let index = Zeroizing::new(
+        serde_json::to_vec_pretty(&header).map_err(|e| Error::output(FORMAT, e.to_string()))?,
+    );
+    let zip_error = |e: zip::result::ZipError| Error::output(FORMAT, e.to_string());
+    let mut out = Zeroizing::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(Cursor::new(&mut *out));
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file(INDEX, options).map_err(zip_error)?;
+        writer.write_all(&index)?;
+        for (id, data) in &documents {
+            writer
+                .start_file(format!("{DOCUMENTS}{id}"), options)
+                .map_err(zip_error)?;
+            writer.write_all(data)?;
+        }
+        writer.finish().map_err(zip_error)?;
+    }
+    Ok(out)
+}
+
+type Files = Vec<(String, Zeroizing<Vec<u8>>)>;
+
+fn build(vault: &Vault, mut files: Option<&mut Files>, report: &mut Report) -> Result<Header> {
     let mut items = Vec::with_capacity(vault.items.len());
     let mut members: HashMap<FolderPath, Vec<B64Url>> = HashMap::new();
     for item in &vault.items {
@@ -391,7 +479,7 @@ pub fn write(vault: &Vault, report: &mut Report) -> Result<Zeroizing<Vec<u8>>> {
             .entry(item.folder.clone())
             .or_default()
             .push(id.clone());
-        items.push(write_item(item, id, report));
+        items.push(write_item(item, id, files.as_deref_mut(), report)?);
     }
     report.items_written = items.len();
 
@@ -423,9 +511,7 @@ pub fn write(vault: &Vault, report: &mut Report) -> Result<Zeroizing<Vec<u8>>> {
             extensions: None,
         }],
     };
-    let out =
-        serde_json::to_vec_pretty(&header).map_err(|e| Error::output(FORMAT, e.to_string()))?;
-    Ok(Zeroizing::new(out))
+    Ok(header)
 }
 
 fn random_id() -> Result<B64Url> {
@@ -489,7 +575,12 @@ fn timestamp(time: Option<DateTime<Utc>>) -> Option<u64> {
     time.and_then(|t| u64::try_from(t.timestamp()).ok())
 }
 
-fn write_item(item: &Item, id: B64Url, report: &mut Report) -> CxfItem {
+fn write_item(
+    item: &Item,
+    id: B64Url,
+    mut files: Option<&mut Files>,
+    report: &mut Report,
+) -> Result<CxfItem> {
     let mut credentials: Vec<Credential> = Vec::new();
 
     if item.username.is_some() || item.password.is_some() {
@@ -608,13 +699,25 @@ fn write_item(item: &Item, id: B64Url, report: &mut Report) -> CxfItem {
         })));
     }
     for attachment in &item.attachments {
-        report.lost(
-            item,
-            format!(
-                "attachment '{}' cannot be stored in a CXF JSON document",
-                attachment.name
-            ),
-        );
+        let Some(files) = files.as_deref_mut() else {
+            report.lost(
+                item,
+                format!(
+                    "attachment '{}' cannot be stored in a CXF JSON document (use cxf-zip)",
+                    attachment.name
+                ),
+            );
+            continue;
+        };
+        let file_id = random_id()?;
+        let data = attachment.data.expose();
+        credentials.push(Credential::File(Box::new(FileCredential {
+            id: file_id.clone(),
+            name: attachment.name.clone(),
+            decrypted_size: data.len() as u64,
+            integrity_hash: B64Url::from(Sha256::digest(data).to_vec()),
+        })));
+        files.push((b64url(file_id.as_ref()), Zeroizing::new(data.to_vec())));
     }
     for old in &item.password_history {
         credentials.push(Credential::GeneratedPassword(Box::new(
@@ -633,7 +736,7 @@ fn write_item(item: &Item, id: B64Url, report: &mut Report) -> CxfItem {
         report.lost(item, "URI match rules are not supported by CXF");
     }
 
-    CxfItem {
+    Ok(CxfItem {
         id,
         creation_at: timestamp(item.created),
         modified_at: timestamp(item.modified),
@@ -648,7 +751,7 @@ fn write_item(item: &Item, id: B64Url, report: &mut Report) -> CxfItem {
         credentials,
         tags: Some(item.tags.clone()).filter(|t| !t.is_empty()),
         extensions: None,
-    }
+    })
 }
 
 fn year_month(card: &Card, item: &Item, report: &mut Report) -> Option<EditableFieldYearMonth> {

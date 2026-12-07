@@ -249,7 +249,7 @@ fn convert(
 ) -> Result<Report> {
     if !to.can_write() {
         bail!(
-            "{} can only be read; write to keepassxc, keepass2, bitwarden or cxf",
+            "{} can only be read; write to keepassxc, keepass2, bitwarden, cxf or cxf-zip",
             to.description()
         );
     }
@@ -299,7 +299,7 @@ fn convert(
     if let Some(path) = report_path {
         create_private(path, force)?.write_all(&serde_json::to_vec_pretty(&report)?)?;
     }
-    if matches!(to, Format::Cxf) || (to == Format::Bitwarden && !encrypt) {
+    if matches!(to, Format::Cxf | Format::CxfArchive) || (to == Format::Bitwarden && !encrypt) {
         eprintln!(
             "warning: {} is NOT encrypted. Import it, then delete it securely.",
             output.display()
