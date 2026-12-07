@@ -469,3 +469,53 @@ fn reads_a_bitwarden_export_with_a_guid_passkey() {
         .any(|f| f.message.contains("linked field")));
     assert!(report.findings.iter().any(|f| f.message.contains("trash")));
 }
+
+#[test]
+fn extra_totp_codes_come_back_as_totp() {
+    let mut vault = sample_vault();
+    let second = Totp::parse("otpauth://totp/Second:jane?secret=KRSXG5CTMVRXEZLU").unwrap();
+    vault.items[0].totp.push(second);
+    let expected = otp_params(&vault.items[0].totp);
+
+    for format in [Format::KeePassXc, Format::KeePass2, Format::Bitwarden] {
+        let mut report = Report::new();
+        let bytes = write(format, &vault, &write_opts(true), &mut report).unwrap();
+        let back = read(format, &bytes, &read_opts(), &mut report).unwrap();
+        let item = find(&back, "Example");
+        assert_eq!(otp_params(&item.totp), expected, "{format:?}");
+        assert!(!item.fields.iter().any(|f| f.name.starts_with("TOTP")));
+    }
+}
+
+#[test]
+fn kdbx_history_snapshots_are_not_nested() {
+    let mut vault = sample_vault();
+    let item = &mut vault.items[0];
+    item.password_history = (1..=3)
+        .map(|n| PasswordHistoryEntry {
+            password: format!("old-{n}").into(),
+            last_used: None,
+        })
+        .collect();
+    let mut report = Report::new();
+    let bytes = write(Format::KeePassXc, &vault, &write_opts(true), &mut report).unwrap();
+    let key = keepass::DatabaseKey::new().with_password(PASSWORD);
+    let db = keepass::Database::parse(&bytes, key).unwrap();
+    fn count(group: &keepass::db::GroupRef<'_>) -> usize {
+        let mut entries = 0;
+        for entry in group.entries() {
+            if let Some(history) = &entry.history {
+                for old in history.get_entries() {
+                    assert!(
+                        old.history.is_none(),
+                        "history snapshot holds its own history"
+                    );
+                    entries += 1;
+                }
+            }
+        }
+        entries + group.groups().map(|g| count(&g)).sum::<usize>()
+    }
+    let entries = count(&db.root());
+    assert!(entries >= 3);
+}

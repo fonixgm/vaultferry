@@ -342,7 +342,12 @@ fn parse_plain(data: &[u8], report: &mut Report) -> Result<Vault> {
         .collect();
 
     let mut vault = Vault {
-        folders: export.folders.iter().map(|f| split_path(&f.name)).collect(),
+        folders: export
+            .folders
+            .iter()
+            .chain(export.collections.iter())
+            .map(|f| split_path(&f.name))
+            .collect(),
         items: Vec::with_capacity(export.items.len()),
     };
     let mut trashed = 0;
@@ -394,8 +399,15 @@ fn read_item(
         }
     };
 
+    let collections = bw.collection_ids.as_deref().unwrap_or_default();
     if let Some(path) = bw.folder_id.as_deref().and_then(|id| folders.get(id)) {
         item.folder = path.clone();
+        if !collections.is_empty() {
+            report.changed(
+                &item,
+                "item is in a folder and in collections; only the folder was kept",
+            );
+        }
     } else if let Some(ids) = &bw.collection_ids {
         if let Some(path) = ids.iter().find_map(|id| folders.get(id.as_str())) {
             item.folder = path.clone();
@@ -484,6 +496,12 @@ fn read_item(
             }
         };
         let value = field.value.as_deref().unwrap_or_default();
+        if kind == FieldKind::Hidden && Totp::is_spill_field_name(&name) {
+            if let Ok(totp) = Totp::parse(value) {
+                item.totp.push(totp);
+                continue;
+            }
+        }
         item.fields.push(CustomField::new(name, value, kind));
     }
 

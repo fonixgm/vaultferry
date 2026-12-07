@@ -361,6 +361,19 @@ fn read_totp(e: &Entry, item: &mut Item, consumed: &mut HashSet<String>, report:
             ),
         }
     }
+
+    let mut spilled: Vec<(&String, &Value<String>)> = e
+        .fields
+        .iter()
+        .filter(|(k, _)| Totp::is_spill_field_name(k))
+        .collect();
+    spilled.sort_by_key(|(name, _)| natural_key(name));
+    for (key, value) in spilled {
+        if let Ok(totp) = Totp::parse(value.get()) {
+            consumed.insert(key.clone());
+            push(item, totp);
+        }
+    }
 }
 
 fn read_passkey(
@@ -567,6 +580,11 @@ fn is_reserved(name: &str) -> bool {
 }
 
 fn unique_name(entry: &Entry, wanted: &str) -> String {
+    let wanted = if wanted.trim().is_empty() {
+        "Field"
+    } else {
+        wanted
+    };
     if !is_reserved(wanted) && entry.get(wanted).is_none() {
         return wanted.to_string();
     }
@@ -662,6 +680,7 @@ fn fill_entry(entry: &mut EntryMut<'_>, item: &Item, flavor: Flavor, report: &mu
     // snapshots do not reference attachments.
     for old in item.password_history.iter().rev() {
         let mut snapshot: Entry = (**entry).clone();
+        snapshot.history = None;
         snapshot.set_protected(fields::PASSWORD, old.password.expose());
         if let Some(when) = old.last_used {
             snapshot.times.last_modification = Some(when.naive_utc());
@@ -876,6 +895,12 @@ fn write_passkey(
         report.changed(
             item,
             "KeePassXC does not store passkey signature counters; the counter restarts at 0",
+        );
+    }
+    if !passkey.discoverable {
+        report.changed(
+            item,
+            "KeePassXC treats every passkey as discoverable; the non-discoverable flag was dropped",
         );
     }
     if passkey.rp_name.is_some() || passkey.user_display_name.is_some() {

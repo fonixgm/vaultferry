@@ -139,16 +139,22 @@ impl Totp {
             _ => return Err(TotpError::Unrecognized),
         }
 
-        let label = percent_decode_str(url.path().trim_start_matches('/'))
-            .decode_utf8_lossy()
-            .into_owned();
-        let (mut issuer, account) = match label.split_once(':') {
-            Some((issuer, account)) => (
-                Some(issuer.trim().to_string()),
-                Some(account.trim().to_string()),
-            ),
-            None if label.is_empty() => (None, None),
-            None => (None, Some(label.trim().to_string())),
+        // Split on a literal colon before decoding so an encoded colon inside
+        // the issuer survives; fall back to an encoded separator.
+        let decode = |s: &str| percent_decode_str(s).decode_utf8_lossy().trim().to_string();
+        let raw = url.path().trim_start_matches('/');
+        let (mut issuer, account) = match raw.split_once(':') {
+            Some((issuer, account)) => (Some(decode(issuer)), Some(decode(account))),
+            None => {
+                let label = decode(raw);
+                match label.split_once(':') {
+                    Some((issuer, account)) => (
+                        Some(issuer.trim().to_string()),
+                        Some(account.trim().to_string()),
+                    ),
+                    None => (None, Some(label)),
+                }
+            }
         };
 
         let mut secret = None;
@@ -265,6 +271,13 @@ impl Totp {
         Ok(totp)
     }
 
+    pub fn is_spill_field_name(name: &str) -> bool {
+        name == "TOTP"
+            || name
+                .strip_prefix("TOTP ")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    }
+
     pub fn secret_base32(&self) -> String {
         b32(self.secret.expose())
     }
@@ -279,7 +292,7 @@ impl Totp {
     pub fn to_otpauth(&self) -> String {
         let label = match (&self.issuer, &self.account) {
             (Some(i), Some(a)) => format!("{}:{}", encode(i), encode(a)),
-            (Some(i), None) => encode(i),
+            (Some(i), None) => format!("{}:", encode(i)),
             (None, Some(a)) => encode(a),
             (None, None) => String::new(),
         };
@@ -331,6 +344,16 @@ mod tests {
         assert_eq!(t.account.as_deref(), Some("jane@example.com"));
         let again = Totp::parse(&t.to_otpauth()).unwrap();
         assert_eq!(again, t);
+    }
+
+    #[test]
+    fn label_round_trips_with_colon_issuer_or_no_account() {
+        let mut t = Totp::parse(&format!("otpauth://totp/x?secret={SECRET}")).unwrap();
+        t.issuer = Some("ACME:Inc".into());
+        t.account = Some("jane".into());
+        assert_eq!(Totp::parse(&t.to_otpauth()).unwrap(), t);
+        t.account = None;
+        assert_eq!(Totp::parse(&t.to_otpauth()).unwrap(), t);
     }
 
     #[test]
