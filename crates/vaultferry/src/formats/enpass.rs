@@ -1,6 +1,8 @@
 //! Enpass JSON export: `{folders: [{uuid, title, parent_uuid}], items: [...]}`.
-//! Every value is a typed entry in `items[].fields` (`username`, `password`,
-//! `url`, `totp`, `ccNumber`, ...; `section` entries are only headings).
+//! The item type is the prefix of `template_type` (`login.default`,
+//! `creditcard.default`, ...). Every value is a typed entry in
+//! `items[].fields` (`username`, `password`, `url`, `totp`, `ccNumber`,
+//! `.Android#`, ...; `section` entries are only headings).
 //! Attachments are embedded as base64 in `items[].attachments[].data`.
 
 use std::collections::HashMap;
@@ -103,10 +105,19 @@ fn read_item(raw: &Value, report: &mut Report) -> Item {
     item.modified = raw["updated_at"]
         .as_i64()
         .and_then(|s| DateTime::from_timestamp(s, 0));
-    item.kind = match raw["category"].as_str().unwrap_or("login") {
+    let template = raw["template_type"]
+        .as_str()
+        .or(raw["category"].as_str())
+        .unwrap_or("login");
+    let family = template.split('.').next().unwrap_or(template);
+    let has_password = raw["fields"].as_array().into_iter().flatten().any(|f| {
+        f["type"].as_str() == Some("password") && f["value"].as_str().is_some_and(|v| !v.is_empty())
+    });
+    item.kind = match family {
         "login" | "password" => ItemKind::Login,
         "creditcard" => ItemKind::Card,
         "identity" => ItemKind::Identity,
+        _ if has_password => ItemKind::Login,
         _ => ItemKind::Note,
     };
 
@@ -156,6 +167,14 @@ fn place(item: &mut Item, kind: &str, value: &str, report: &mut Report) -> bool 
         }
         "password" if item.password.is_none() => item.password = Some(value.into()),
         "url" => tabular::add_url(item, Some(value)),
+        ".Android#" => {
+            let url = if value.starts_with("androidapp://") {
+                value.to_string()
+            } else {
+                format!("androidapp://{value}")
+            };
+            tabular::add_url(item, Some(&url));
+        }
         "totp" => tabular::add_totp(item, Some(value), report),
         "ccName" | "ccNumber" | "ccCvc" | "ccPin" | "ccExpiry" | "ccType" => {
             let card = item.card.get_or_insert_with(Card::default);
@@ -187,7 +206,7 @@ mod tests {
 
     const DATA: &str = r#"{"folders":[{"uuid":"f1","title":"Work","parent_uuid":""},{"uuid":"f2","title":"Web","parent_uuid":"f1"}],
     "items":[
-      {"uuid":"i1","title":"Mail","category":"login","favorite":1,"note":"n","createdAt":1700000000,"updated_at":1700000100,"trashed":0,
+      {"uuid":"i1","title":"Mail","category":"login","template_type":"login.default","favorite":1,"note":"n","createdAt":1700000000,"updated_at":1700000100,"trashed":0,
        "folders":["f2"],
        "fields":[{"label":"Username","type":"username","value":"jane","sensitive":0},
                  {"label":"Password","type":"password","value":"pw","sensitive":1},
@@ -196,7 +215,7 @@ mod tests {
                  {"label":"Recovery","type":"text","value":"r3c","sensitive":1},
                  {"label":"More","type":"section","value":"","sensitive":0}],
        "attachments":[{"name":"a.txt","data":"aGVsbG8=","kind":"text/plain"}]},
-      {"uuid":"i2","title":"Visa","category":"creditcard","trashed":0,
+      {"uuid":"i2","title":"Visa","template_type":"creditcard.default","trashed":0,
        "fields":[{"type":"ccNumber","value":"4111","label":"Number"},{"type":"ccExpiry","value":"04/30","label":"Expiry"}]},
       {"uuid":"i3","title":"gone","category":"note","trashed":1,"fields":[]}
     ]}"#;

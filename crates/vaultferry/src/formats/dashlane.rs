@@ -1,10 +1,13 @@
 //! Dashlane CSV export: a ZIP with one CSV per category, or a single
 //! `credentials.csv`.
 //!
-//! - `credentials.csv`: `username,username2,username3,title,password,note,url,
-//!   category,otpSecret` (newer exports use `otpUrl`)
-//! - `securenotes.csv`: `title,note`
-//! - `payments.csv`: cards (`type` = `payment_card`) and bank accounts
+//! Tables are recognised by their columns, not their file names:
+//! - credentials: `username,username2,username3,title,password,note,url,
+//!   category,otpSecret` (newer exports use `otpUrl`); `category` is a folder
+//! - secure notes: `title,note`
+//! - payments: `type,account_name,...`; cards have `type` `payment_card` (or
+//!   `credit_card` in older exports), the holder in `account_name` and the
+//!   item name in `name`
 //! - any other table (ids, personal info) becomes notes with custom fields
 
 use super::tabular::{self, Archive, Row};
@@ -25,7 +28,7 @@ pub fn detect_zip(names: &[String]) -> bool {
 pub fn read(data: &[u8], report: &mut Report) -> Result<Vault> {
     let mut vault = Vault::default();
     if !tabular::is_zip(data) {
-        read_table("credentials.csv", data, &mut vault, report)?;
+        read_table("credentials", data, &mut vault, report)?;
         return Ok(vault);
     }
     let mut archive = Archive::open(data, FORMAT)?;
@@ -42,18 +45,38 @@ pub fn read(data: &[u8], report: &mut Report) -> Result<Vault> {
     Ok(vault)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Table {
+    Credentials,
+    Notes,
+    Payments,
+    Other,
+}
+
 fn read_table(name: &str, data: &[u8], vault: &mut Vault, report: &mut Report) -> Result<()> {
     let file = name.rsplit('/').next().unwrap_or(name);
+    let header = tabular::first_line(data).unwrap_or_default();
+    let table = if header.starts_with("username,") {
+        Table::Credentials
+    } else if header.starts_with("title,note") {
+        Table::Notes
+    } else if header.starts_with("type,account_name") {
+        Table::Payments
+    } else {
+        Table::Other
+    };
     for row in tabular::parse(data, FORMAT)? {
-        let item = match file {
-            "credentials.csv" => credential(&row, report),
-            "securenotes.csv" => {
+        let item = match table {
+            Table::Credentials => credential(&row, report),
+            Table::Notes => {
                 let mut item = tabular::new_item(row.string("title"));
                 item.kind = ItemKind::Note;
                 item.notes = row.secret("note");
                 item
             }
-            "payments.csv" if row.get("type") == Some("payment_card") => card(&row),
+            Table::Payments if matches!(row.get("type"), Some("payment_card" | "credit_card")) => {
+                card(&row)
+            }
             _ => generic(file, &row, report),
         };
         vault.items.push(item);
@@ -80,14 +103,14 @@ fn credential(row: &Row, report: &mut Report) -> Item {
         row.get("otpurl").or(row.get("otpsecret")),
         report,
     );
-    if let Some(category) = row.string("category") {
-        item.tags.push(category);
+    if let Some(category) = row.get("category") {
+        item.folder = tabular::split_folder(category, '/');
     }
     item
 }
 
 fn card(row: &Row) -> Item {
-    let mut item = tabular::new_item(row.string("account_name"));
+    let mut item = tabular::new_item(row.string("name").or_else(|| row.string("account_name")));
     item.kind = ItemKind::Card;
     item.card = Some(Card {
         cardholder_name: row.string("account_holder"),
@@ -148,7 +171,7 @@ mod tests {
         assert_eq!(vault.items.len(), 3);
         let login = vault.items.iter().find(|i| i.title == "Mail").unwrap();
         assert_eq!(login.totp.len(), 1);
-        assert_eq!(login.tags, ["Email"]);
+        assert_eq!(login.folder, ["Email"]);
         let card = vault.items.iter().find(|i| i.title == "Visa").unwrap();
         assert_eq!(
             card.card.as_ref().unwrap().exp_year.as_deref(),
