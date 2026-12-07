@@ -31,8 +31,10 @@ pub fn read(data: &[u8], report: &mut Report) -> Result<Vault> {
         folders: folders.values().cloned().collect(),
         ..Vault::default()
     };
+    let mut trashed = 0;
     for raw in root["items"].as_array().into_iter().flatten() {
         if raw["trashed"].as_i64().unwrap_or(0) != 0 {
+            trashed += 1;
             continue;
         }
         let mut item = read_item(raw, report);
@@ -50,6 +52,7 @@ pub fn read(data: &[u8], report: &mut Report) -> Result<Vault> {
         }
         vault.items.push(item);
     }
+    tabular::report_trashed(trashed, FORMAT, report);
     Ok(vault)
 }
 
@@ -104,7 +107,11 @@ fn read_item(raw: &Value, report: &mut Report) -> Item {
         .and_then(|s| DateTime::from_timestamp(s, 0));
     item.modified = raw["updated_at"]
         .as_i64()
+        .or(raw["updatedAt"].as_i64())
         .and_then(|s| DateTime::from_timestamp(s, 0));
+    if raw["archived"].as_i64().unwrap_or(0) != 0 {
+        report.info(&item, "archived in Enpass; imported as a normal item");
+    }
     let template = raw["template_type"]
         .as_str()
         .or(raw["category"].as_str())

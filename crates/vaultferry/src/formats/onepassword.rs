@@ -34,6 +34,7 @@ pub fn read(data: &[u8], report: &mut Report) -> Result<Vault> {
         .ok_or_else(|| Error::invalid(FORMAT, "no accounts in export.data"))?;
 
     let mut vault = Vault::default();
+    let mut trashed = 0;
     let multiple_accounts = accounts.len() > 1;
     for account in accounts {
         let account_name = str_of(&account["attrs"]["accountName"]);
@@ -48,6 +49,7 @@ pub fn read(data: &[u8], report: &mut Report) -> Result<Vault> {
                 if raw["state"].as_str() == Some("trashed")
                     || raw["trashed"].as_bool() == Some(true)
                 {
+                    trashed += 1;
                     continue;
                 }
                 let mut item = read_item(raw, &mut archive, report);
@@ -56,6 +58,7 @@ pub fn read(data: &[u8], report: &mut Report) -> Result<Vault> {
             }
         }
     }
+    tabular::report_trashed(trashed, FORMAT, report);
     Ok(vault)
 }
 
@@ -135,7 +138,10 @@ fn read_item(raw: &Value, archive: &mut Archive<'_>, report: &mut Report) -> Ite
         }
     }
     if item.password.is_none() {
-        item.password = str_of(&details["password"]).map(SecretString::from);
+        item.password = details["password"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(SecretString::from);
     }
 
     for section in details["sections"].as_array().into_iter().flatten() {
@@ -146,7 +152,7 @@ fn read_item(raw: &Value, archive: &mut Archive<'_>, report: &mut Report) -> Ite
     }
 
     for old in details["passwordHistory"].as_array().into_iter().flatten() {
-        if let Some(password) = str_of(&old["value"]) {
+        if let Some(password) = old["value"].as_str().filter(|s| !s.is_empty()) {
             item.password_history.push(PasswordHistoryEntry {
                 password: password.into(),
                 last_used: old["time"].as_i64().and_then(|t| {
@@ -300,8 +306,11 @@ fn typed_slot(item: &mut Item, id: &str, kind: &str, text: &str) -> bool {
 }
 
 fn attach(item: &mut Item, archive: &mut Archive<'_>, id: &str, name: &str, report: &mut Report) {
-    let prefix = format!("files/{id}");
-    let found = archive.find(|n| n.starts_with(&prefix));
+    let exact = format!("files/{id}__{name}");
+    let prefix = format!("files/{id}__");
+    let found = archive
+        .find(|n| n == exact)
+        .or_else(|| archive.find(|n| n.starts_with(&prefix)));
     match found.map(|path| archive.read(&path)) {
         Some(Ok(data)) => item.attachments.push(Attachment {
             name: name.to_string(),
@@ -358,6 +367,7 @@ pub(crate) mod tests {
         let data = zip(&[
             ("export.attributes", b"{}"),
             ("export.data", EXPORT.as_bytes()),
+            ("files/doc10__other.png", b"WRONG"),
             ("files/doc1__id.png", b"PNGDATA"),
         ]);
         assert!(detect(&tabular::zip_names(&data)));

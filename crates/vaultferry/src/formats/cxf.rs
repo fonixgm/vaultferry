@@ -755,7 +755,14 @@ fn write_item(
 }
 
 fn year_month(card: &Card, item: &Item, report: &mut Report) -> Option<EditableFieldYearMonth> {
-    let (month, year) = (card.exp_month.as_deref()?, card.exp_year.as_deref()?);
+    let (month, year) = match (card.exp_month.as_deref(), card.exp_year.as_deref()) {
+        (Some(month), Some(year)) => (month, year),
+        (None, None) => return None,
+        _ => {
+            report.lost(item, "card expiry has only a month or only a year");
+            return None;
+        }
+    };
     let (Ok(month), Ok(mut year)) = (month.trim().parse::<u32>(), year.trim().parse::<i32>())
     else {
         report.lost(item, "card expiry date is not a valid month/year");

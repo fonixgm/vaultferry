@@ -51,11 +51,13 @@ fn read_json(data: &[u8], report: &mut Report) -> Result<Vault> {
         .ok_or_else(|| Error::invalid(FORMAT, "no vaults"))?;
 
     let mut vault = Vault::default();
+    let mut trashed = 0;
     for share in vaults.values() {
         let folder: Vec<String> = text(&share["name"]).into_iter().collect();
         vault.folders.push(folder.clone());
         for raw in share["items"].as_array().into_iter().flatten() {
             if raw["state"].as_i64() == Some(2) {
+                trashed += 1;
                 continue;
             }
             if let Some(mut item) = read_item(raw, report) {
@@ -64,6 +66,7 @@ fn read_json(data: &[u8], report: &mut Report) -> Result<Vault> {
             }
         }
     }
+    tabular::report_trashed(trashed, FORMAT, report);
     Ok(vault)
 }
 
@@ -328,6 +331,7 @@ mod tests {
         assert_eq!(login.fields[0].kind, FieldKind::Hidden);
         let card = vault.items[1].card.as_ref().unwrap();
         assert_eq!(card.exp_month.as_deref(), Some("4"));
-        assert!(report.findings.is_empty());
+        assert_eq!(report.findings.len(), 1);
+        assert!(report.findings[0].message.contains("trash"));
     }
 }
